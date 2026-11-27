@@ -26,11 +26,10 @@ DEFAULTS = {
     "apps_fullscreen": False,   # open apps full screen (always done on small screens)
     "usage_widget": False,      # CPU / RAM / battery card on the home screen
     "clock_24h": True,
-    "pinned": ["files", "notes", "calculator", "settings"],
-    "folders": [
-        {"name": "Tools", "apps": ["files", "notes", "calculator"]},
-        {"name": "System", "apps": ["settings", "about"]},
-    ],
+    # a file in the shipped IFelxOS backgrounds, or a path to a picture
+    "wallpaper": "background.png",
+    "pinned": ["settings"],     # apps in the dock (ids)
+    "folders": [],              # [{"name": "Internet", "apps": ["desktop:chromium"]}]
     # Commands for the power menu. None = the platform default
     # (systemctl on Linux; on Windows the shell only closes itself).
     "power": {"poweroff": None, "reboot": None},

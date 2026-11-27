@@ -16,25 +16,28 @@ a light system image).
 
 | Part | What it does |
 | --- | --- |
-| Home screen | Clock and date, folders, a dock of pinned apps. Optional CPU / RAM / battery widget (off by default) |
-| App drawer | Swipe up (or wheel, Up key, F2, Super key, or just start typing). Every installed app in a scrolling grid, with search. Apps installed later show up the next time it opens |
+| Home screen | IFelxOS wallpaper, clock and date, folders, a dock of pinned apps. Optional CPU / RAM / battery widget (off by default) |
+| App drawer | Swipe up (or wheel, Up key, F2, Super key, or just start typing). The apps installed in the system (`.desktop` files and xv4 packages) in a scrolling grid, with search. Apps installed later show up the next time it opens |
 | Top panel | Pull down from the top (or click the status bar, F4). Quick settings, notifications with "Clear all"; pull down again for the full list. Power off and Restart, each with a confirm dialog |
-| Apps | Built-in apps open as windows over the home screen: minimise, maximise, close. On small screens they open full screen. Other apps run as their own program |
+| Apps | Installed apps run as their own program and are listed in recents. The shell's own Settings opens as a window over the home screen (minimise, maximise, close; full screen on small screens) |
 | Recents | Swipe up from the bottom bar (or F3): the open apps as cards. Click one to go back, drag one up to close it, or "Clear all" |
-| Settings | Theme (dark, light or your own JSON file), text size, window or fullscreen, apps full screen, usage widget, 24-hour clock. Saved to a JSON file |
-| Built-in apps | Settings, Files, Notes, Calculator, About |
+| Settings | Wallpaper (the IFelxOS wallpapers or any picture), theme (dark, light or your own JSON file), text size, window or fullscreen, apps full screen, usage widget, 24-hour clock, About. Saved to a JSON file |
+
+The drawer shows only apps that exist in the system, plus Settings. The
+pictures below were taken with the apps of an IFelxOS2.5 root filesystem
+(which has Chromium installed).
 
 | | |
 | --- | --- |
 | ![App drawer](docs/screenshots/drawer.png) | ![Top panel](docs/screenshots/panel.png) |
-| ![Apps in windows](docs/screenshots/windows.png) | ![Recents](docs/screenshots/recents.png) |
-| ![Settings](docs/screenshots/settings.png) | ![Light theme with the usage widget](docs/screenshots/home-light-usage.png) |
+| ![Settings](docs/screenshots/settings.png) | ![Recents](docs/screenshots/recents.png) |
+| ![Another IFelxOS wallpaper](docs/screenshots/home-glow.png) | ![Light theme with the usage widget](docs/screenshots/home-light-usage.png) |
 
 On a phone-sized screen:
 
 | | | |
 | --- | --- | --- |
-| ![Phone home](docs/screenshots/phone-home.png) | ![Phone drawer](docs/screenshots/phone-drawer.png) | ![Phone app](docs/screenshots/phone-app.png) |
+| ![Phone home](docs/screenshots/phone-home.png) | ![Phone drawer](docs/screenshots/phone-drawer.png) | ![Phone settings](docs/screenshots/phone-settings.png) |
 
 ## Run it
 
@@ -65,28 +68,50 @@ The bottom bar has Back, Home and Recents buttons as well.
 
 ## Where apps come from
 
-The drawer merges, in this order (a later entry with the same `id` wins):
+Only apps that are really installed, merged in this order (a later entry
+with the same `id` wins):
 
-1. the built-in apps;
-2. `src/ode_gui/data/apps.json`, then `<config>/apps.json`;
-3. `<config>/apps/*.json`, one file per app: a program installed later
-   only has to drop a file here;
-4. the system's installed apps. On Linux these are the freedesktop
-   `.desktop` files (`/usr/share/applications`, `~/.local/share/applications`,
-   `$XDG_DATA_DIRS`). This reader is one function and can be swapped:
+1. Settings, the shell's own app;
+2. `<config>/apps.json`, then `<config>/apps/*.json`, one file per app,
+   for programs that have no `.desktop` file;
+3. the system's installed apps:
+   - freedesktop `.desktop` files (`/usr/share/applications`,
+     `/usr/local/share/applications`, flatpak, `~/.local/share/applications`,
+     `$XDG_DATA_DIRS`). Entries with `NoDisplay`, `Hidden`, a missing
+     `TryExec` or `OnlyShowIn` another desktop are left out;
+   - xv4 packages: xv4 3.x writes `/dex/db/<package>/manifest.json`
+     (`name`, `install_path`, `exec_path`), xv4 2.x writes
+     `/var/lib/xv4/packages/<package>/manifest`. A package is listed when
+     it carries a `.desktop` file, or when its program is an AppImage or
+     uses a display library; command-line tools stay out. This is the
+     same rule IFelxUi (IFelxOS2.5) uses.
+
+   This reader is one function and can be swapped:
    `AppRegistry.system_reader = my_reader`.
+
+Icons are PNG files from IFelxUi's icon set (`/dex/IFelxUi/icons`), the
+icon themes or `/usr/share/pixmaps`; an app with no icon gets its first
+letter on a coloured tile. On Windows (review only) no system apps are
+read.
 
 An app file:
 
 ```json
 {"id": "terminal", "name": "Terminal", "command": ["xterm"],
- "icon": "menu", "color": [21, 90, 182], "platform": "linux"}
+ "icon": "/usr/share/pixmaps/xterm.png", "platform": "linux"}
 ```
 
-`icon` is an ODE icon name (`folder`, `file`, `settings`, `search`,
-`home`, `info`, `menu`, ...) or a path to a PNG. `command` is a list, or a
+`icon` is a path to a PNG or an ODE icon name. `command` is a list, or a
 string split like a shell would. `platform` is `linux`, `windows` or
 `any`.
+
+## Wallpapers
+
+`src/ode_gui/backgrounds/` holds the IFelxOS wallpapers, the same files
+IFelxUi ships; `background.png` is the default, as in IFelxOS2.5. Any
+wallpapers in `/dex/IFelxUi/backgrounds` are offered as well, and
+Settings can use any PNG or JPEG. The text on the home screen is white
+or black depending on how dark the wallpaper is.
 
 ## Notifications from other programs
 
@@ -123,8 +148,9 @@ The tests run without a screen (`SDL_VIDEODRIVER=dummy`) and drive the
 shell with scripted mouse and key events through ODE's `app.frame`. They
 pass on Windows and on Linux.
 
-`python tools/screenshots.py` renders `docs/screenshots` the same way,
-with a throw-away config folder.
+`python tools/screenshots.py --system-root /path/to/rootfs` renders
+`docs/screenshots` the same way, with a throw-away config folder and the
+apps installed in that system tree.
 
 ## Linux build (one file)
 

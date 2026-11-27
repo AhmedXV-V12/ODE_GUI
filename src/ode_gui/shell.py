@@ -305,7 +305,7 @@ class Shell(scene):
             l.update(dt)
 
     def draw(self, surface):
-        surface.blit(ui.wallpaper(surface.get_size()), (0, 0))
+        surface.blit(ui.wallpaper(surface.get_size(), self.cfg.get("wallpaper")), (0, 0))
         self.home.draw(surface)
         if self.tasks.parked and not self.recents.shown and not self.drawer.shown:
             for w in self.tasks.parked:

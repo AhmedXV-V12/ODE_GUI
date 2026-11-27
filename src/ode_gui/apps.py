@@ -1,20 +1,24 @@
-"""The list of apps the shell shows.
+"""The list of apps the shell shows: only apps that really exist.
 
-Apps come from four places, merged in this order (a later entry with the
-same id replaces an earlier one):
+Apps come from these places, merged in this order (a later entry with
+the same id replaces an earlier one):
 
-  1. the shell's own apps (Settings, Files, Notes, Calculator, About)
-  2. data/apps.json shipped with ODE_GUI, then <config>/apps.json
-  3. <config>/apps/*.json: one file per app, so a program installed later
-     only has to drop a file there
-  4. the system's installed apps: system_apps(), which on Linux reads the
-     freedesktop .desktop files. It is a plain function on purpose, so
-     the IFelxOS image can swap it for its own reader:
+  1. Settings, the shell's own app
+  2. <config>/apps.json, then <config>/apps/*.json (one file per app), for
+     programs that have no .desktop file
+  3. the system's installed apps, read by system_apps():
+       - freedesktop .desktop files (/usr/share/applications, ...)
+       - xv4 packages. xv4 3.x keeps one /dex/db/<name>/manifest.json per
+         package (IFelxOS2.5); xv4 2.x keeps /var/lib/xv4/packages/<name>/
+         manifest. A package counts as an app when it carries a .desktop
+         file, or when its program is an AppImage or uses a display
+         library (command-line tools stay out), the same rule IFelxUi uses.
+     system_apps is a plain function on purpose, so it can be swapped:
          AppRegistry.system_reader = my_reader
 
 A JSON app looks like this (only "name" and "command" are needed):
     {"id": "terminal", "name": "Terminal", "command": ["xterm"],
-     "icon": "menu", "color": [21, 90, 182], "platform": "linux"}
+     "icon": "/usr/share/pixmaps/xterm.png", "platform": "linux"}
 
 "icon" is one of ODE's built-in icon names, or a path to a PNG file.
 "command" is a list (run as is) or a string (split like a shell would).
@@ -30,7 +34,7 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHIPPED_APPS = os.path.join(HERE, "data", "apps.json")
+DESKTOP_NAME = "ODE_GUI"         # for OnlyShowIn= / NotShowIn= in .desktop files
 
 
 class AppEntry:
@@ -93,15 +97,8 @@ def _slug(name):
 def builtin_apps():
     return [
         AppEntry("settings", "Settings", builtin="settings", icon="settings", color=(72, 76, 88),
-                 source="builtin", keywords=("theme", "font", "display", "fullscreen")),
-        AppEntry("files", "Files", builtin="files", icon="folder", color=(21, 90, 182),
-                 source="builtin", keywords=("folder", "browse")),
-        AppEntry("notes", "Notes", builtin="notes", icon="file", color=(196, 120, 32),
-                 source="builtin", keywords=("text", "write")),
-        AppEntry("calculator", "Calculator", builtin="calculator", icon="plus", color=(36, 132, 84),
-                 source="builtin", keywords=("math",)),
-        AppEntry("about", "About", builtin="about", icon="info", color=(14, 116, 144),
-                 source="builtin", keywords=("version", "license", "ifelx")),
+                 source="builtin",
+                 keywords=("theme", "font", "display", "fullscreen", "wallpaper", "about", "version")),
     ]
 
 
@@ -136,9 +133,34 @@ def load_app_folder(folder):
 _FIELD_CODES = re.compile(r"%[fFuUdDnNickvm]")
 
 
-def parse_desktop_file(path):
+def _local(root):
+    return root in (None, "", "/")
+
+
+def _in_root(root, path):
+    """path inside another system tree (root "/" is this system)."""
+    if _local(root):
+        return path
+    return os.path.join(root, path.lstrip("/"))
+
+
+def _which(name, root="/"):
+    if _local(root):
+        return shutil.which(name)
+    for d in ("/usr/local/bin", "/usr/bin", "/bin", "/usr/local/sbin", "/usr/sbin", "/sbin"):
+        if os.access(_in_root(root, d + "/" + name), os.X_OK):
+            return d + "/" + name
+    return None
+
+
+def _listed(value, word):
+    return word.casefold() in [x.strip().casefold() for x in value.split(";") if x.strip()]
+
+
+def parse_desktop_file(path, root="/", app_id=None):
     """An AppEntry from a freedesktop .desktop file, or None when it should
-    not be shown (not an application, NoDisplay, Hidden, missing TryExec)."""
+    not be shown (not an application, NoDisplay, Hidden, OnlyShowIn another
+    desktop, missing TryExec). Icons and TryExec are looked up in root."""
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as f:
             lines = f.read().splitlines()
@@ -161,12 +183,21 @@ def parse_desktop_file(path):
         return None
     if d.get("NoDisplay", "").lower() == "true" or d.get("Hidden", "").lower() == "true":
         return None
+    if d.get("OnlyShowIn") and not _listed(d["OnlyShowIn"], DESKTOP_NAME):
+        return None
+    if d.get("NotShowIn") and _listed(d["NotShowIn"], DESKTOP_NAME):
+        return None
     name, exec_line = d.get("Name"), d.get("Exec")
     if not name or not exec_line:
         return None
     try_exec = d.get("TryExec")
-    if try_exec and not (os.path.isabs(try_exec) and os.path.exists(try_exec)) and not shutil.which(try_exec):
-        return None
+    if try_exec:
+        if try_exec.startswith("/"):
+            ok = os.access(_in_root(root, try_exec), os.X_OK)
+        else:
+            ok = _which(try_exec, root)
+        if not ok:
+            return None
     exec_line = _FIELD_CODES.sub("", exec_line).replace("%%", "%")
     try:
         argv = shlex.split(exec_line)
@@ -175,55 +206,174 @@ def parse_desktop_file(path):
     if not argv:
         return None
     if d.get("Terminal", "").lower() == "true":
-        term = shutil.which("x-terminal-emulator") or shutil.which("xterm")
+        term = _which("x-terminal-emulator", root) or _which("xterm", root)
         if term:
             argv = [term, "-e"] + argv
-    icon = _find_icon(d.get("Icon", ""))
     keywords = [k for k in d.get("Keywords", "").split(";") if k]
-    app_id = "desktop:" + os.path.basename(path)[:-len(".desktop")]
-    return AppEntry(app_id, name, command=argv, icon=icon, source="system",
+    app_id = app_id or ("desktop:" + os.path.basename(path)[:-len(".desktop")])
+    return AppEntry(app_id, name, command=argv, icon=find_icon(d.get("Icon", ""), root), source="system",
                     keywords=keywords, comment=d.get("Comment", ""))
 
 
-def _find_icon(name):
-    """A PNG path for an icon name, or None (the shell then draws a letter)."""
+def find_icon(name, root="/"):
+    """A PNG for an icon name (IFelxUi's icon set first, then the icon
+    themes, then pixmaps), or None, and the shell draws a letter. PNG only:
+    there is no SVG renderer."""
     if not name:
         return None
-    if os.path.isabs(name):
-        return name if name.lower().endswith(".png") and os.path.exists(name) else None
-    for size in ("64x64", "48x48", "128x128", "256x256", "32x32"):
-        for base in ("/usr/share/icons/hicolor", os.path.expanduser("~/.local/share/icons/hicolor")):
-            p = os.path.join(base, size, "apps", name + ".png")
-            if os.path.exists(p):
-                return p
-    p = os.path.join("/usr/share/pixmaps", name + ".png")
-    return p if os.path.exists(p) else None
+    if name.startswith("/"):
+        p = _in_root(root, name)
+        return p if name.lower().endswith(".png") and os.path.exists(p) else None
+    base = re.sub(r"\.(png|svg|xpm)$", "", name, flags=re.I)
+    places = ["/dex/IFelxUi/icons/apps/128/%s.png", "/dex/IFelxUi/icons/apps/64/%s.png"]
+    for theme in ("/usr/share/icons/hicolor", "/usr/local/share/icons/hicolor", "/usr/share/icons/Papirus"):
+        for size in ("128x128", "96x96", "64x64", "256x256", "72x72", "48x48", "512x512", "32x32"):
+            places.append(theme + "/" + size + "/apps/%s.png")
+    places.append("/usr/share/pixmaps/%s.png")
+    for pat in places:
+        p = _in_root(root, pat % base)
+        if os.path.exists(p):
+            return p
+    if _local(root):
+        p = os.path.expanduser("~/.local/share/icons/hicolor/64x64/apps/%s.png" % base)
+        if os.path.exists(p):
+            return p
+    return None
 
 
-def desktop_dirs():
+def desktop_dirs(root="/"):
     """applications/ folders, lowest priority first."""
-    home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
-    out = [os.path.join(d, "applications") for d in reversed(dirs) if d]
-    out.append(os.path.join(home, "applications"))
+    if _local(root):
+        home = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+        dirs = (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+        out = [os.path.join(d, "applications") for d in reversed(dirs) if d]
+        out.append("/var/lib/flatpak/exports/share/applications")
+        out.append(os.path.join(home, "applications"))
+        return out
+    return [_in_root(root, d) for d in ("/usr/share/applications", "/usr/local/share/applications",
+                                        "/var/lib/flatpak/exports/share/applications")]
+
+
+_GUI_LIBS = (b"libgtk-", b"libQt5Gui", b"libQt6Gui", b"libX11.so", b"libwayland-client",
+             b"libSDL2", b"libSDL3", b"libGL.so", b"libEGL.so", b"libglfw")
+
+
+def is_gui_program(path):
+    """True for an AppImage or a program that links a display library."""
+    if path.lower().endswith(".appimage"):
+        return True
+    try:
+        with open(path, "rb") as f:
+            head = f.read(2 * 1024 * 1024)
+    except OSError:
+        return False
+    if len(head) > 11 and head[8:10] == b"AI" and head[10] in (1, 2):
+        return True
+    if not head.startswith(b"\x7fELF"):
+        return False
+    return any(lib in head for lib in _GUI_LIBS)
+
+
+def _find_file(folder, suffix, depth=0):
+    if depth > 3:
+        return None
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    for n in names:
+        if not n.startswith(".") and n.lower().endswith(suffix) and len(n) > len(suffix):
+            return os.path.join(folder, n)
+    for n in names:
+        p = os.path.join(folder, n)
+        if not n.startswith(".") and os.path.isdir(p):
+            r = _find_file(p, suffix, depth + 1)
+            if r:
+                return r
+    return None
+
+
+def xv4_apps(root="/"):
+    """Apps installed with xv4 (3.x: /dex/db, 2.x: /var/lib/xv4/packages)."""
+    out = []
+    for mpath in sorted(glob.glob(os.path.join(_in_root(root, "/dex/db"), "*", "manifest.json"))):
+        try:
+            with open(mpath, "r", encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict):
+            continue
+        name, exe, folder = m.get("name"), m.get("exec_path"), m.get("install_path")
+        if not name or not exe:
+            continue
+        app_id = "xv4:" + name
+        desk = _find_file(_in_root(root, folder), ".desktop") if folder else None
+        if desk:
+            e = parse_desktop_file(desk, root, app_id=app_id)
+            if e is None:
+                continue
+            e.source = "xv4"
+            argv = e.argv()
+            # a packaged .desktop often names its program relative to its folder
+            if argv and not argv[0].startswith("/") and not _which(argv[0], root):
+                e.command = [exe] + argv[1:]
+            if not e.icon and folder:
+                e.icon = _find_file(_in_root(root, folder), ".png")
+            out.append(e)
+            continue
+        if not is_gui_program(_in_root(root, exe)):
+            continue
+        icon = find_icon(name, root) or (_find_file(_in_root(root, folder), ".png") if folder else None)
+        out.append(AppEntry(app_id, name, command=[exe], icon=icon, source="xv4"))
+    # xv4 2.x: a text manifest, and the files it put in INSTALL_DIR
+    for mpath in sorted(glob.glob(os.path.join(_in_root(root, "/var/lib/xv4/packages"), "*", "manifest"))):
+        try:
+            with open(mpath, "r", encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        info, files, in_files = {}, [], False
+        for line in lines:
+            if in_files:
+                if line.strip():
+                    files.append(line.strip())
+            elif line.startswith("FILES:"):
+                in_files = True
+            elif ":" in line:
+                k, v = line.split(":", 1)
+                info[k.strip()] = v.strip()
+        name = info.get("PACKAGE") or os.path.basename(os.path.dirname(mpath))
+        inst = info.get("INSTALL_DIR", "/usr/local/bin").rstrip("/")
+        for fn in files:
+            exe = inst + "/" + fn
+            if is_gui_program(_in_root(root, exe)):
+                out.append(AppEntry("xv4:" + name, name, command=[exe], icon=find_icon(name, root),
+                                    source="xv4"))
+                break
     return out
 
 
-def system_apps():
-    """The apps installed in the system. Linux: .desktop files. Other
-    systems: none yet (Windows is only used to review the shell)."""
-    if sys.platform.startswith("win"):
+def system_apps(root="/"):
+    """The apps installed in the system: .desktop files and xv4 packages.
+    Windows has none here (it is only used to review the shell)."""
+    if sys.platform.startswith("win") and _local(root):
         return []
     found = {}
-    for d in desktop_dirs():
+    for d in desktop_dirs(root):
         for path in sorted(glob.glob(os.path.join(d, "*.desktop"))):
-            e = parse_desktop_file(path)
+            e = parse_desktop_file(path, root)
             key = os.path.basename(path)
             if e is not None:
                 found[key] = e
             else:
                 found.pop(key, None)    # a user file can hide a system one
-    return list(found.values())
+    apps = list(found.values())
+    names = {a.name.casefold() for a in apps}
+    for e in xv4_apps(root):
+        if e.name.casefold() not in names:
+            apps.append(e)
+    return apps
 
 
 # ---------------------------------------------------------------- registry
@@ -233,20 +383,17 @@ class AppRegistry:
 
     system_reader = staticmethod(system_apps)
 
-    def __init__(self, config_dir, shipped=SHIPPED_APPS, use_system=True):
+    def __init__(self, config_dir, use_system=True):
         self.config_dir = config_dir
-        self.shipped = shipped
         self.use_system = use_system
         self.apps = []
         self._by_id = {}
 
     def refresh(self):
         merged = {}
-        sources = [builtin_apps()]
-        if self.shipped:
-            sources.append(load_json_apps(self.shipped, source="shipped"))
-        sources.append(load_json_apps(os.path.join(self.config_dir, "apps.json")))
-        sources.append(load_app_folder(os.path.join(self.config_dir, "apps")))
+        sources = [builtin_apps(),
+                   load_json_apps(os.path.join(self.config_dir, "apps.json")),
+                   load_app_folder(os.path.join(self.config_dir, "apps"))]
         if self.use_system:
             try:
                 sources.append(list(type(self).system_reader()))

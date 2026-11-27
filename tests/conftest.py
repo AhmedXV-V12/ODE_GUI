@@ -6,11 +6,14 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
+import json  # noqa: E402
+
 import ode_gui  # noqa: E402,F401  (puts vendor/ on the path)
 import pygame  # noqa: E402
 import pytest  # noqa: E402
 
 import ODE as M  # noqa: E402
+from ode_gui import builtin_apps  # noqa: E402
 from ode_gui.apps import AppRegistry  # noqa: E402
 from ode_gui.config import Config  # noqa: E402
 from ode_gui.shell import make_app  # noqa: E402
@@ -64,9 +67,24 @@ class Rig:
         self.frame()
 
 
+# Apps for the tests: two that open as windows (a small test-only page,
+# so the window code is tested without any real app) and one program.
+TEST_APPS = [
+    {"id": "alpha", "name": "Alpha", "builtin": "demo"},
+    {"id": "beta", "name": "Beta", "builtin": "demo"},
+    {"id": "gamma", "name": "Gamma Viewer", "command": [sys.executable, "-c", "pass"]},
+]
+
+
+def demo_page(shell):
+    return M.column([M.label("Demo page"), M.button("OK", kind="primary")], spacing=10)
+
+
 @pytest.fixture
-def rig_factory(home_dir, no_system_apps, clock):
+def rig_factory(home_dir, no_system_apps, clock, monkeypatch):
     made = []
+    monkeypatch.setitem(builtin_apps.BUILTINS, "demo", demo_page)
+    (home_dir / "apps.json").write_text(json.dumps({"apps": TEST_APPS}))
 
     def make(data=None, size=(1280, 800)):
         o = M.ODE()

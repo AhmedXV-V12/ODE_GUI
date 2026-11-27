@@ -8,14 +8,15 @@ import pytest
 
 import ODE as M
 from conftest import click, drag, key, move, typed, wheel
-from ode_gui import __version__
-from ode_gui.apps import AppEntry, AppRegistry, parse_desktop_file, system_apps
-from ode_gui.builtin_apps import evaluate
+from ode_gui import __version__, ui
+from ode_gui.apps import AppEntry, AppRegistry, is_gui_program, parse_desktop_file, system_apps, xv4_apps
 from ode_gui.config import DEFAULTS, Config
 from ode_gui.notifications import post
 from ode_gui.settings import THEMES
 from ode_gui.shell import main
 from ode_gui.windows import AppWindow
+
+FOLDER = {"folders": [{"name": "Tools", "apps": ["alpha", "beta", "gamma"]}]}
 
 
 def light_bg():
@@ -30,6 +31,7 @@ def dark_bg():
 def test_config_defaults_save_and_reload(tmp_path):
     c = Config.load(str(tmp_path))
     assert c["theme"] == "dark" and c["usage_widget"] is False and c["font_size"] == 22
+    assert c["wallpaper"] == "background.png" and c["pinned"] == ["settings"] and c["folders"] == []
     c["theme"] = "light"
     c["font_size"] = 26
     c.save()
@@ -49,7 +51,12 @@ def test_config_ignores_wrong_types_and_survives_a_broken_file(tmp_path):
 
 
 # ---------------------------------------------------------------- apps
-def test_registry_merges_builtin_json_and_folder_apps(tmp_path, no_system_apps):
+def test_only_settings_is_built_in(tmp_path, no_system_apps):
+    reg = AppRegistry(str(tmp_path))
+    assert [a.id for a in reg.refresh()] == ["settings"]
+
+
+def test_registry_merges_json_and_folder_apps(tmp_path, no_system_apps):
     (tmp_path / "apps.json").write_text(json.dumps({"apps": [
         {"id": "editor", "name": "Editor", "command": ["true"]},
         {"name": "No command"},
@@ -58,12 +65,9 @@ def test_registry_merges_builtin_json_and_folder_apps(tmp_path, no_system_apps):
     ]}))
     (tmp_path / "apps").mkdir()
     (tmp_path / "apps" / "game.json").write_text(json.dumps({"id": "game", "name": "Game", "command": "game --full"}))
-    reg = AppRegistry(str(tmp_path), shipped=None)
+    reg = AppRegistry(str(tmp_path))
     ids = [a.id for a in reg.refresh()]
-    for want in ("settings", "files", "notes", "calculator", "about", "editor", "game"):
-        assert want in ids
-    assert "other-os" not in ids and "no-command" not in ids
-    assert [a.name.casefold() for a in reg.apps] == sorted(a.name.casefold() for a in reg.apps)
+    assert sorted(ids) == ["editor", "game", "settings"]
     assert reg.get("game").argv()[-1] == "--full"
     assert [a.id for a in reg.search("edi")] == ["editor"]
 
@@ -71,44 +75,117 @@ def test_registry_merges_builtin_json_and_folder_apps(tmp_path, no_system_apps):
 def test_system_reader_can_be_swapped(tmp_path, monkeypatch):
     monkeypatch.setattr(AppRegistry, "system_reader",
                         staticmethod(lambda: [AppEntry("sys:x", "System X", command=["x"], source="system")]))
-    reg = AppRegistry(str(tmp_path), shipped=None)
+    reg = AppRegistry(str(tmp_path))
     reg.refresh()
     assert reg.get("sys:x").source == "system"
 
 
-def test_desktop_files(tmp_path, monkeypatch):
-    apps = tmp_path / "share" / "applications"
-    apps.mkdir(parents=True)
-    (apps / "viewer.desktop").write_text(
-        "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer --open %F\nIcon=viewer\n"
-        "Keywords=image;photo;\n[Desktop Action New]\nName=Not this\n")
-    (apps / "hidden.desktop").write_text("[Desktop Entry]\nType=Application\nName=Hidden\nExec=h\nNoDisplay=true\n")
-    (apps / "link.desktop").write_text("[Desktop Entry]\nType=Link\nName=Web\nURL=http://x\n")
-    e = parse_desktop_file(str(apps / "viewer.desktop"))
+def _write(path, text, mode=None):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+
+def test_desktop_files(tmp_path):
+    root = str(tmp_path / "sys")
+    apps = os.path.join(root, "usr", "share", "applications")
+    _write(os.path.join(apps, "viewer.desktop"),
+           "[Desktop Entry]\nType=Application\nName=Viewer\nExec=viewer --open %F\nIcon=viewer\n"
+           "Keywords=image;photo;\n[Desktop Action New]\nName=Not this\n")
+    _write(os.path.join(apps, "hidden.desktop"), "[Desktop Entry]\nType=Application\nName=Hidden\nExec=h\nNoDisplay=true\n")
+    _write(os.path.join(apps, "link.desktop"), "[Desktop Entry]\nType=Link\nName=Web\nURL=http://x\n")
+    _write(os.path.join(apps, "gnome.desktop"), "[Desktop Entry]\nName=Gnome only\nExec=g\nOnlyShowIn=GNOME;\n")
+    _write(os.path.join(root, "usr", "share", "icons", "hicolor", "64x64", "apps", "viewer.png"), b"png")
+    e = parse_desktop_file(os.path.join(apps, "viewer.desktop"), root)
     assert e.name == "Viewer" and e.argv() == ["viewer", "--open"] and "photo" in e.keywords
-    assert parse_desktop_file(str(apps / "hidden.desktop")) is None
-    assert parse_desktop_file(str(apps / "link.desktop")) is None
-    if not sys.platform.startswith("win"):
-        monkeypatch.setenv("XDG_DATA_DIRS", str(tmp_path / "share"))
-        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "nothing"))
-        names = [a.name for a in system_apps()]
-        assert names == ["Viewer"]
+    assert e.icon and e.icon.endswith("viewer.png")
+    assert [a.name for a in system_apps(root)] == ["Viewer"]
 
 
-# ---------------------------------------------------------------- home
-def test_home_renders_clock_dock_and_folders(rig):
+def _elf(libs=b""):
+    return b"\x7fELF" + b"\0" * 60 + libs
+
+
+def test_xv4_3_packages(tmp_path):
+    root = str(tmp_path / "sys")
+    # an app with its own .desktop file naming its program relatively
+    _write(os.path.join(root, "dex/apps/painter/painter"), _elf(b"libSDL2-2.0.so.0"))
+    _write(os.path.join(root, "dex/apps/painter/share/painter.desktop"),
+           "[Desktop Entry]\nType=Application\nName=Painter\nExec=painter %f\n")
+    _write(os.path.join(root, "dex/apps/painter/painter.png"), b"png")
+    _write(os.path.join(root, "dex/db/painter/manifest.json"), json.dumps(
+        {"name": "painter", "version": "1.0", "install_path": "/dex/apps/painter",
+         "exec_path": "/dex/apps/painter/painter"}))
+    # a graphical program without a .desktop file
+    _write(os.path.join(root, "dex/apps/game/game"), _elf(b"libX11.so.6"))
+    _write(os.path.join(root, "dex/db/game/manifest.json"), json.dumps(
+        {"name": "game", "install_path": "/dex/apps/game", "exec_path": "/dex/apps/game/game"}))
+    # a command-line tool stays out
+    _write(os.path.join(root, "dex/apps/tool/tool"), _elf(b"libc.so.6"))
+    _write(os.path.join(root, "dex/db/tool/manifest.json"), json.dumps(
+        {"name": "tool", "install_path": "/dex/apps/tool", "exec_path": "/dex/apps/tool/tool"}))
+    _write(os.path.join(root, "dex/db/broken/manifest.json"), "{")
+    apps = {a.id: a for a in xv4_apps(root)}
+    assert sorted(apps) == ["xv4:game", "xv4:painter"]
+    p = apps["xv4:painter"]
+    assert p.name == "Painter" and p.argv() == ["/dex/apps/painter/painter"] and p.source == "xv4"
+    assert p.icon.endswith("painter.png")
+    assert apps["xv4:game"].argv() == ["/dex/apps/game/game"]
+    assert sorted(a.id for a in system_apps(root)) == ["xv4:game", "xv4:painter"]
+
+
+def test_xv4_2_packages(tmp_path):
+    root = str(tmp_path / "sys")
+    _write(os.path.join(root, "usr/local/bin/joda"), _elf(b"libgtk-3.so.0"))
+    _write(os.path.join(root, "usr/local/bin/joda-cli"), _elf())
+    _write(os.path.join(root, "var/lib/xv4/packages/joda/manifest"),
+           "PACKAGE: joda\nVERSION: 1\nINSTALL_DIR: /usr/local/bin\nFILES:\njoda-cli\njoda\n")
+    _write(os.path.join(root, "usr/local/bin/xv3"), _elf())
+    _write(os.path.join(root, "var/lib/xv4/packages/xv3/manifest"), "PACKAGE: xv3\nINSTALL_DIR: /usr/local/bin\nFILES:\nxv3\n")
+    apps = xv4_apps(root)
+    assert [(a.id, a.argv()) for a in apps] == [("xv4:joda", ["/usr/local/bin/joda"])]
+
+
+def test_gui_program_detection(tmp_path):
+    p = tmp_path / "x.AppImage"
+    p.write_bytes(b"anything")
+    assert is_gui_program(str(p))
+    p = tmp_path / "script.sh"
+    p.write_bytes(b"#!/bin/sh\nlibX11.so\n")
+    assert not is_gui_program(str(p))
+
+
+# ---------------------------------------------------------------- home and wallpaper
+def test_home_renders_clock_and_dock(rig):
     sh = rig.shell
     screen = M.ODE().screen()
     assert screen.get_size() == (1280, 800)
-    # the clock is drawn over the wallpaper
     cx, cy = sh.home.clock_pos()
     area = pygame.Rect(cx - 150, cy, 300, sh.home.clock_size())
     white = sum(1 for x in range(area.x, area.right, 3) for y in range(area.y, area.bottom, 3)
                 if screen.get_at((x, y))[:3] == (255, 255, 255))
     assert white > 50
-    assert [a.id for a, _r in sh.home.dock_rects()] == DEFAULTS["pinned"]
-    assert len(sh.home.folder_rects()) == 2
+    assert [a.id for a, _r in sh.home.dock_rects()] == ["settings"]
+    assert sh.home.folder_rects() == []
     assert sh.home.usage_rect() is None       # off by default
+
+
+def test_wallpaper_is_an_ifelxos_picture(rig):
+    sh = rig.shell
+    path = ui.wallpaper_path(sh.cfg["wallpaper"])
+    assert os.path.basename(path) == "background.png" and os.path.isfile(path)
+    names = [n for n, _p in ui.wallpaper_choices()]
+    assert names[0] == "background.png" and "ifelx-glow.png" in names
+    # the wallpaper itself is on screen (a corner pixel matches the picture)
+    pic = ui.wallpaper(M.ODE().screen().get_size(), sh.cfg["wallpaper"])
+    assert M.ODE().screen().get_at((640, 320)) == pic.get_at((640, 320))
+
+
+def test_home_text_follows_the_wallpaper_not_the_theme(rig_factory):
+    r = rig_factory({"theme": "light"})
+    assert M.ODE().theme["bg"] == light_bg()
+    assert ui.wall_is_dark("background.png")
+    assert r.shell.home.on_wall()[0] == (255, 255, 255)
 
 
 def test_usage_widget_reads_the_system(rig_factory):
@@ -120,16 +197,22 @@ def test_usage_widget_reads_the_system(rig_factory):
     r.frame()
 
 
-def test_dock_click_opens_app_and_folder_opens(rig):
-    sh = rig.shell
-    app, r = sh.home.dock_rects()[2]
-    rig.settle(click(r.center))
-    assert sh.tasks.find(app.id) is not None
+def test_dock_click_opens_app_and_folder_opens(rig_factory):
+    r = rig_factory(dict(FOLDER, pinned=["alpha", "settings"]))
+    sh = r.shell
+    app, rect = sh.home.dock_rects()[0]
+    r.settle(click(rect.center))
+    assert app.id == "alpha" and sh.tasks.find("alpha") is not None
     sh.tasks.close_all()
-    rig.settle(click(sh.home.folder_icon_rect(0).center))
-    assert sh.folder.is_open and [a.id for a in sh.folder.grid.apps] == ["files", "notes", "calculator"]
-    rig.settle([key(pygame.K_ESCAPE)])
+    r.settle(click(sh.home.folder_icon_rect(0).center))
+    assert sh.folder.is_open and [a.id for a in sh.folder.grid.apps] == ["alpha", "beta", "gamma"]
+    r.settle([key(pygame.K_ESCAPE)])
     assert not sh.folder.is_open
+
+
+def test_pinned_apps_that_are_not_installed_are_not_shown(rig_factory):
+    r = rig_factory({"pinned": ["gone", "settings"]})
+    assert [a.id for a, _r in r.shell.home.dock_rects()] == ["settings"]
 
 
 # ---------------------------------------------------------------- drawer
@@ -137,8 +220,7 @@ def test_drawer_opens_by_key_and_lists_all_apps(rig):
     sh = rig.shell
     rig.settle([key(pygame.K_F2)])
     assert sh.drawer.is_open
-    assert [a.id for a in sh.drawer.results()] == [a.id for a in sh.registry.apps]
-    assert len(sh.drawer.results()) >= 5
+    assert [a.id for a in sh.drawer.results()] == ["alpha", "beta", "gamma", "settings"]
     rig.settle([key(pygame.K_ESCAPE)])
     assert not sh.drawer.is_open
 
@@ -147,23 +229,21 @@ def test_drawer_swipe_up_and_drag_down(rig):
     sh = rig.shell
     rig.settle(drag((640, 560), (640, 150)))
     assert sh.drawer.is_open
-    # a short swipe does not open it
     rig.settle(drag(sh.drawer.search_rect().center, (sh.drawer.search_rect().centerx, 790)))
     assert not sh.drawer.is_open
-    rig.settle(drag((640, 560), (640, 530)))
+    rig.settle(drag((640, 560), (640, 530)))      # a short swipe does not open it
     assert not sh.drawer.is_open
 
 
 def test_drawer_search_and_new_apps_show_up(rig, home_dir):
     sh = rig.shell
-    rig.settle([move((640, 400)), typed("calc")])       # typing on home opens the drawer
-    assert sh.drawer.is_open and sh.drawer.query == "calc"
-    assert [a.id for a in sh.drawer.results()] == ["calculator"]
+    rig.settle([move((640, 400)), typed("view")])       # typing on home opens the drawer
+    assert sh.drawer.is_open and sh.drawer.query == "view"
+    assert [a.id for a in sh.drawer.results()] == ["gamma"]
     rig.settle([key(pygame.K_BACKSPACE)] * 4)
     assert len(sh.drawer.results()) == len(sh.registry.apps)
     rig.settle([key(pygame.K_ESCAPE)])
-    # an app installed while the shell runs
-    os.makedirs(home_dir / "apps", exist_ok=True)
+    os.makedirs(home_dir / "apps", exist_ok=True)       # installed while the shell runs
     (home_dir / "apps" / "late.json").write_text(json.dumps({"id": "late", "name": "Late App", "command": ["x"]}))
     rig.settle([wheel(-1)])
     assert sh.drawer.is_open and "late" in [a.id for a in sh.drawer.results()]
@@ -172,32 +252,32 @@ def test_drawer_search_and_new_apps_show_up(rig, home_dir):
 def test_drawer_click_opens_app_and_closes(rig):
     sh = rig.shell
     rig.settle([key(pygame.K_F2)])
-    i = [a.id for a in sh.drawer.results()].index("notes")
+    i = [a.id for a in sh.drawer.results()].index("beta")
     rig.settle(click(sh.drawer.grid.icon_rect(i).center))
     assert not sh.drawer.is_open
-    t = sh.tasks.find("notes")
+    t = sh.tasks.find("beta")
     assert t is not None and t.window in M.ODE().overlays.windows
 
 
-def test_drawer_context_menu_pins_and_adds_to_folder(rig):
-    sh = rig.shell
-    rig.settle([key(pygame.K_F2)])
-    i = [a.id for a in sh.drawer.results()].index("about")
-    rig.settle(click(sh.drawer.grid.icon_rect(i).center, button=3))
-    pop = M.ODE().overlays.popup
-    labels = [it[0] for it in pop.items if it]
-    assert "Pin to dock" in labels and "Add to Tools" in labels
-    sh.toggle_pin("about")
-    sh.toggle_in_folder("about", 0)
-    assert "about" in Config.load(sh.cfg.dir)["pinned"]
-    assert "about" in Config.load(sh.cfg.dir)["folders"][0]["apps"]
+def test_drawer_context_menu_pins_and_adds_to_folder(rig_factory):
+    r = rig_factory(FOLDER)
+    sh = r.shell
+    r.settle([key(pygame.K_F2)])
+    i = [a.id for a in sh.drawer.results()].index("settings")
+    r.settle(click(sh.drawer.grid.icon_rect(i).center, button=3))
+    labels = [it[0] for it in M.ODE().overlays.popup.items if it]
+    assert "Unpin from dock" in labels and "Add to Tools" in labels
+    sh.toggle_pin("beta")
+    sh.toggle_in_folder("settings", 0)
+    saved = Config.load(sh.cfg.dir)
+    assert "beta" in saved["pinned"] and "settings" in saved["folders"][0]["apps"]
 
 
 # ---------------------------------------------------------------- windows
 def test_windows_open_minimise_restore_maximise_close(rig):
     sh = rig.shell
     ov = M.ODE().overlays
-    t = sh.open_app_id("calculator")
+    t = sh.open_app_id("alpha")
     w = t.window
     assert isinstance(w, AppWindow) and w in ov.windows
     assert sh.work_area().contains(w.rect)
@@ -214,30 +294,29 @@ def test_windows_open_minimise_restore_maximise_close(rig):
     assert t not in sh.tasks.tasks and w not in ov.windows
 
 
-def test_builtin_apps_open_once_and_close_from_back(rig):
+def test_window_apps_open_once_and_close_from_back(rig):
     sh = rig.shell
-    a = sh.open_app_id("about")
-    b = sh.open_app_id("about")
-    assert a is b and len(sh.tasks.tasks) == 1
-    sh.open_app_id("notes")
+    a = sh.open_app_id("alpha")
+    assert sh.open_app_id("alpha") is a and len(sh.tasks.tasks) == 1
+    sh.open_app_id("beta")
     rig.settle()
     nav = dict(sh.home.nav_buttons())
     rig.settle(click(nav["back"].center))
-    assert sh.tasks.find("notes") is None and sh.tasks.find("about") is not None
+    assert sh.tasks.find("beta") is None and sh.tasks.find("alpha") is not None
     rig.settle(click(nav["home"].center))
-    assert sh.tasks.find("about").window.minimised
+    assert sh.tasks.find("alpha").window.minimised
 
 
 def test_small_screens_open_apps_full_screen(rig_factory):
     r = rig_factory(size=(540, 960))
-    t = r.shell.open_app_id("calculator")
+    t = r.shell.open_app_id("settings")
     assert t.window.maximised and t.window.rect == r.shell.work_area()
 
 
 def test_windows_hide_while_drawer_is_open(rig):
     sh = rig.shell
     ov = M.ODE().overlays
-    t = sh.open_app_id("about")
+    t = sh.open_app_id("alpha")
     rig.settle([key(pygame.K_F2)])
     assert t.window not in ov.windows
     rig.settle([key(pygame.K_ESCAPE)])
@@ -246,28 +325,25 @@ def test_windows_hide_while_drawer_is_open(rig):
 
 def test_recents_lists_switches_and_closes(rig):
     sh = rig.shell
-    a = sh.open_app_id("about")
-    n = sh.open_app_id("notes")
+    a = sh.open_app_id("alpha")
+    b = sh.open_app_id("beta")
     rig.settle([key(pygame.K_F3)])
     rc = sh.recents
-    assert rc.is_open and rc.order() == [n, a]
-    assert a.snapshot is not None and n.snapshot is not None
-    # click the second card: About comes to the front
+    assert rc.is_open and rc.order() == [b, a]
+    assert a.snapshot is not None and b.snapshot is not None
     rig.settle([wheel(0, x=1)])
     rig.settle(click(rc.card_rect(1).center))
     assert not rc.is_open and sh.tasks.tasks[-1] is a
-    # swipe a card up to close it
     rig.settle([key(pygame.K_F3)])
-    rig.settle(drag(rc.card_rect(0).center, (rc.card_rect(0).centerx, 60)))
-    assert a not in sh.tasks.tasks and n in sh.tasks.tasks
-    # the close button
+    rig.settle(drag(rc.card_rect(0).center, (rc.card_rect(0).centerx, 60)))     # swipe up closes
+    assert a not in sh.tasks.tasks and b in sh.tasks.tasks
     rig.settle(click(rc.close_rect(0).center))
     assert sh.tasks.tasks == [] and not rc.is_open
 
 
 def test_recents_opens_by_swiping_up_from_the_nav_bar(rig):
     sh = rig.shell
-    sh.open_app_id("about")
+    sh.open_app_id("alpha")
     y = sh.home.nav_rect().centery
     rig.settle(drag((200, y), (200, y - 200)))
     assert sh.recents.is_open
@@ -275,7 +351,7 @@ def test_recents_opens_by_swiping_up_from_the_nav_bar(rig):
     assert sh.tasks.tasks == []
 
 
-def test_external_app_runs_as_a_process(rig, home_dir):
+def test_external_app_runs_as_a_process(rig):
     sh = rig.shell
     e = AppEntry("sleeper", "Sleeper", command=[sys.executable, "-c", "import time; time.sleep(30)"])
     t = sh.open_app(e)
@@ -342,19 +418,16 @@ def test_power_menu_asks_first(rig_factory, action, label):
     sh = r.shell
     ov = M.ODE().overlays
     r.settle([key(pygame.K_F4)])
-    gear, power = sh.panel.header_buttons()
+    _gear, power = sh.panel.header_buttons()
     r.settle(click(power.center))
     pop = ov.popup
     assert pop is not None
     row = [rr for i, it, rr in pop._rows() if it and it[0] == label][0]
     r.settle(click(row.center))
-    # a dialog is open and nothing ran yet
-    assert ov.modals and r.power_calls == []
-    dlg = ov.modals[-1]
-    cancel = [b for b in dlg.buttons if b.text == "Cancel"][0]
+    assert ov.modals and r.power_calls == []            # a dialog, and nothing ran
+    cancel = [b for b in ov.modals[-1].buttons if b.text == "Cancel"][0]
     r.settle(click(cancel.rect.center))
     assert not ov.modals and r.power_calls == []
-    # again, and confirm
     sh.panel.ask_power(action)
     r.settle()
     yes = [b for b in ov.modals[-1].buttons if b.text == label][0]
@@ -366,7 +439,7 @@ def test_power_in_review_mode_leaves_the_machine_alone(rig, monkeypatch):
     import ode_gui.shell as shell_mod
     monkeypatch.setattr(shell_mod, "default_power_command", lambda action: None)
     sh = rig.shell
-    sh.open_app_id("about")
+    sh.open_app_id("alpha")
     assert sh.power("poweroff") is None
     assert rig.power_calls == [] and rig.app.running is False and sh.tasks.tasks == []
 
@@ -381,15 +454,26 @@ def test_settings_save_and_reload(rig_factory, home_dir):
     c["font"].set(26)
     c["usage"].set(True)
     c["clock24"].set(False)
+    c["wallpaper"].select("ifelx-glow.png")
     saved = Config.load(str(home_dir))
-    assert saved["theme"] == "light" and saved["font_size"] == 26
+    assert saved["theme"] == "light" and saved["font_size"] == 26 and saved["wallpaper"] == "ifelx-glow.png"
     assert saved["usage_widget"] is True and saved["clock_24h"] is False
     assert M.ODE().theme["bg"] == light_bg() and M.ODE().theme["font_size"] == 26
-    # a new shell starts with what was saved
     M.ODE().set_theme("dark")
-    r2 = rig_factory(saved)
+    r2 = rig_factory(saved)                  # a new shell starts with what was saved
     assert M.ODE().theme["bg"] == light_bg() and M.ODE().theme["font_size"] == 26
     assert r2.shell.home.usage_rect() is not None
+    assert os.path.basename(ui.wallpaper_path(r2.shell.cfg["wallpaper"])) == "ifelx-glow.png"
+
+
+def test_wallpaper_picker_click(rig):
+    sh = rig.shell
+    t = sh.open_settings()
+    rig.settle()
+    walls = t.window.content.controls["wallpaper"]
+    i = [n for n, _p in walls.choices].index("ifelx-band.png")
+    rig.settle(click(walls.thumb_rect(i).center))
+    assert sh.cfg["wallpaper"] == "ifelx-band.png"
 
 
 def test_custom_json_theme_and_fallback(rig_factory, tmp_path):
@@ -430,44 +514,13 @@ def test_welcome_notification_only_once(rig_factory):
     assert not any(n.title.startswith("Welcome") for n in r2.shell.notes.items)
 
 
-# ---------------------------------------------------------------- small apps
-def test_calculator():
-    assert evaluate("12×7") == "84"
-    assert evaluate("1+2×3") == "7"
-    assert evaluate("10÷4") == "2.5"
-    assert evaluate("−5+2") == "−3"
-    assert evaluate("50%") == "0.5"
-    assert evaluate("1÷0") == "Error"
-    assert evaluate("2+") == "Error"
-
-
-def test_calculator_buttons(rig):
-    t = rig.shell.open_app_id("calculator")
-    rig.settle()
-    calc = t.window.content.calc
-    buttons = {b.text: b for b in t.window.content.walk() if isinstance(b, M.button)}
-    for k in ("9", "×", "8", "="):
-        rig.settle(click(buttons[k].rect.center))
-    assert calc.display.text == "72"
-
-
-def test_notes_are_saved(rig, home_dir):
-    sh = rig.shell
-    t = sh.open_app_id("notes")
-    rig.settle()
-    area = t.window.content.items[0]
-    rig.settle(click(area.rect.center) + [typed("hello")])
-    sh.tasks.close_task(t)
-    assert (home_dir / "notes.txt").read_text(encoding="utf-8") == "hello"
-
-
 def test_new_folder_dialog(rig):
     sh = rig.shell
     d = sh.home.new_folder()
     d.field.value = ""
     rig.settle([typed("Games"), key(pygame.K_RETURN)])
     assert sh.cfg["folders"][-1]["name"] == "Games"
-    assert len(sh.home.folder_rects()) == 3
+    assert len(sh.home.folder_rects()) == 1
 
 
 # ---------------------------------------------------------------- command line
@@ -495,7 +548,7 @@ def test_hotkeys_do_not_fire_under_a_dialog(rig):
 
 def test_resize_keeps_maximised_windows_fitting(rig):
     sh = rig.shell
-    t = sh.open_app_id("about")
+    t = sh.open_app_id("alpha")
     t.window.maximise()
     M.ODE().configure(size=(1000, 700), fullscreen=False)
     rig.settle()

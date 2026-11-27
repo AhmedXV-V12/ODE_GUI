@@ -58,8 +58,12 @@ What 0.1.0 does for now is in brackets.
 
 - Where app entries come from: a folder of JSON files, or the system's
   own menu files (for xv4.sh-style apps this needs a closer look first).
-  [All of them: a JSON list, a folder of JSON files, and the Linux
-  `.desktop` files through a reader that can be swapped.]
+  [Answered 2026-11-27: xv4 3.x (IFelxOS2.5) keeps
+  /dex/db/<package>/manifest.json with name, install_path, exec_path;
+  xv4 2.x keeps /var/lib/xv4/packages/<package>/manifest. ODE_GUI reads
+  both with IFelxUi's rule (a .desktop file in the package, or a
+  graphical program), plus the system's .desktop files. Only real apps
+  are listed; Settings is the shell's only own app.]
 - How a "minimise" works for an app that is a separate process.
   [Built-in apps minimise; a separate program keeps its own window and
   is listed in recents, where closing its card stops it.]

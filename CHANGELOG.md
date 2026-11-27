@@ -27,8 +27,8 @@ Added
   maximise, close, full screen on small screens).
 - Recents: cards of the open apps; switch, drag up to close, Clear all.
 - Settings: wallpaper, theme (IFelx dark, IFelx light, a JSON file),
-  text size, window or fullscreen, apps full screen, usage widget,
+  text size, apps full screen, usage widget,
   24-hour clock, About; saved to `settings.json`.
-- Tests (52, no screen needed) on Windows and Linux; screenshots tool;
+- Tests (53, no screen needed) on Windows and Linux; screenshots tool;
   Nuitka single-file Linux build (`tools/build-elf.sh`).
 - ODE v2.0.0 in `vendor/`, unchanged.

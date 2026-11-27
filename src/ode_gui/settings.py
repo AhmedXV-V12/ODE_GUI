@@ -1,5 +1,5 @@
 """Settings: wallpaper, theme (dark / light / a JSON file), font size,
-window or fullscreen, a few home screen options, and About. Every change
+apps full screen, a few home screen options, and About. Every change
 is applied at once and saved to <config>/settings.json."""
 import os
 
@@ -34,17 +34,6 @@ def apply_theme(cfg):
     except (ValueError, OSError):
         ODE().set_theme(THEMES["dark"], font_size=fs, small_font_size=fs - 4)
         return False
-
-
-def apply_display(cfg):
-    """Window or fullscreen for the shell itself (when the screen is open)."""
-    ode = ODE()
-    if ode._screen is None:
-        return
-    if cfg.get("fullscreen"):
-        ode.configure(fullscreen=True)
-    else:
-        ode.configure(size=tuple(cfg.get("window_size", (1280, 800))), fullscreen=False, resizable=True)
 
 
 class wallpaper_picker(widget):
@@ -195,14 +184,6 @@ def settings_app(shell):
     font = slider(FONT_MIN, FONT_MAX, value=cfg.get("font_size", 22), step=1, on_change=font_changed,
                   fmt="%d px")
 
-    # -- display --------------------------------------------------------------
-    def display_changed(i, _text):
-        cfg["fullscreen"] = (i == 1)
-        changed("fullscreen")
-
-    display = radio_group(["Window", "Fullscreen"], selected=1 if cfg.get("fullscreen") else 0,
-                          on_change=display_changed, horizontal=True)
-
     def flag(key):
         def cb(on):
             cfg[key] = bool(on)
@@ -234,8 +215,7 @@ def settings_app(shell):
         head("Text size"),
         font,
         spacer(size=6, weight=0),
-        head("Display"),
-        display,
+        head("Apps"),
         apps_full,
         note("On small screens apps always open full screen."),
         spacer(size=6, weight=0),
@@ -249,6 +229,6 @@ def settings_app(shell):
         note("Settings are saved in " + ui.short_path(cfg.path)),
     ], spacing=10, padding=4)
     panel = scroll_panel(body, weight=1)
-    panel.controls = {"wallpaper": walls, "theme": theme_pick, "font": font, "display": display, "apps_fullscreen": apps_full,
+    panel.controls = {"wallpaper": walls, "theme": theme_pick, "font": font, "apps_fullscreen": apps_full,
                       "usage": usage, "clock24": clock24}
     return panel

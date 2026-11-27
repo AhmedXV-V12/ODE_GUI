@@ -22,7 +22,7 @@ a light system image).
 | Power sheet | Power off, Restart, Sleep and Log out as big round buttons. Power off, Restart and Log out ask first |
 | Apps | Installed apps run as their own program and are listed in recents. The shell's own Settings opens as a window over the home screen (minimise, maximise, close; full screen on small screens) |
 | Recents | Swipe up from the bottom bar (or F3): the open apps as cards. Click one to go back, drag one up to close it, or "Clear all" |
-| Settings | Wallpaper (the IFelxOS wallpapers or any picture), theme (dark, light or your own JSON file), text size, window or fullscreen, apps full screen, usage widget, 24-hour clock, About. Saved to a JSON file |
+| Settings | Wallpaper (the IFelxOS wallpapers or any picture), theme (dark, light or your own JSON file), text size, apps full screen, usage widget, 24-hour clock, About. Saved to a JSON file |
 
 The drawer shows only apps that exist in the system, plus Settings. The
 pictures below were taken with the apps of an IFelxOS2.5 root filesystem
@@ -47,10 +47,13 @@ On a phone-sized screen:
 pip install pygame
 git clone https://github.com/AhmedXV-V12/ODE_GUI.git
 cd ODE_GUI
-python run.py                      # the window size from the settings (1280x800)
-python run.py --window 540x960     # a phone-sized window
+python run.py                      # Linux: the whole screen; Windows: a 1280x800 window
+python run.py --window 540x960     # a phone-sized window (for review and tests)
 python run.py --fullscreen         # the whole screen
 ```
+
+The shell is the system's screen, so it has no window mode of its own
+in Settings; `--window` is only there to review and test it.
 
 `python -m ode_gui` works too when `src/` is on `PYTHONPATH`.
 

@@ -273,10 +273,31 @@ class Shell(scene):
     def on_exit(self):
         self.tasks.close_all()
 
+    def nav_event(self, e, layer):
+        """The Back / Home / Recents bar stays usable over the drawer,
+        recents and folders (the panel covers it, so not there). True when
+        the event was for the bar."""
+        if layer is self.panel or (getattr(layer, "drag", None) is not None and layer.drag.active):
+            return False
+        home = self.home
+        if e.type == pygame.MOUSEMOTION:
+            home.nav_hover = home.nav_at(e.pos)
+            return False
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1 and home.nav_rect().collidepoint(e.pos):
+            self._nav_down = home.nav_at(e.pos)
+            return True
+        if e.type == pygame.MOUSEBUTTONUP and e.button == 1 and getattr(self, "_nav_down", None) is not None:
+            name, self._nav_down = self._nav_down, None
+            if name and home.nav_at(e.pos) == name:
+                self.nav(name)
+            return True
+        return False
+
     def handle_event(self, e):
         layer = self.top_layer()
         if layer is not None:
-            layer.handle_event(e)
+            if not self.nav_event(e, layer):
+                layer.handle_event(e)
             return True
         if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
             return True

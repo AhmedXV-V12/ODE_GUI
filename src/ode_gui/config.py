@@ -10,7 +10,6 @@ Inside it:
   apps.json          the user's own list of apps (optional)
   apps/*.json        one file per app; programs installed later drop a file here
   notifications/     any program can drop a JSON file here to post a notification
-  notes.txt          the Notes app's text
 """
 import copy
 import json

@@ -1,6 +1,6 @@
-"""The home screen (clock, date, usage widget, folders, the dock of pinned
-apps), the status bar on top, the navigation bar at the bottom, and the
-folder view."""
+"""The home screen: the clock and date, the usage widget, the desktop
+with every installed app and the folders, the dock of pinned apps; the
+status bar on top, the navigation bar at the bottom, and the folder view."""
 import time
 
 import pygame
@@ -43,14 +43,40 @@ def ask_text(title, initial, on_ok, ok="OK"):
     return d
 
 
+class FolderItem:
+    """A folder on the desktop."""
+
+    def __init__(self, index, name):
+        self.index = index
+        self.name = name
+        self.id = "folder:%d" % index
+
+
+class DesktopGrid(ui.AppGrid):
+    """The desktop's grid: folders first, then every app not in a folder."""
+
+    def __init__(self, home):
+        super().__init__(max_cols=14)
+        self.home = home
+
+    def draw_icon(self, surface, item, rect, hover):
+        if isinstance(item, FolderItem):
+            self.home.draw_folder_icon(surface, item.index, rect, hover)
+        else:
+            ui.draw_app_icon(surface, item, rect, hover=1.0 if hover else 0.0)
+
+
 class Home:
-    """Everything on the home screen itself. The shell passes it the
-    events no layer takes."""
+    """Everything on the home screen itself: the clock, the desktop with
+    every installed app, the dock. The shell passes it the events no layer
+    takes."""
 
     def __init__(self, shell):
         self.shell = shell
         self.rect = pygame.Rect(0, 0, 0, 0)
         self.drag = ui.Drag()
+        self.grid = DesktopGrid(self)
+        self._scroll0 = 0.0
         self.hover = None
         self.pressed = None
         self.nav_hover = None
@@ -61,61 +87,60 @@ class Home:
 
     def layout(self, rect):
         self.rect = pygame.Rect(rect)
+        self.sync()
 
     def on_wall(self):
         """(text, muted) colours for drawing straight on the wallpaper."""
         return ui.wall_colors(self.cfg.get("wallpaper"))
 
+    # -- what is on the desktop ------------------------------------------------
+    def items(self):
+        folders = self.cfg.get("folders", [])
+        in_folder = {a for f in folders for a in f.get("apps", [])}
+        out = [FolderItem(i, f.get("name", "Folder")) for i, f in enumerate(folders)]
+        out.extend(a for a in self.shell.registry.apps if a.id not in in_folder)
+        return out
+
+    def sync(self):
+        """Bring the grid up to date (apps installed or removed, folders)."""
+        items = self.items()
+        if [(type(i), i.id, i.name) for i in items] != [(type(i), i.id, i.name) for i in self.grid.apps]:
+            self.grid.apps = items
+            self.grid.hover = self.grid.pressed = -1
+        self.grid.rect = self.desktop_rect()
+        self.grid.scroll_to(self.grid.scroll, smooth=False)
+
     # -- geometry --------------------------------------------------------------
     def clock_size(self):
-        return int(max(54, min(128, self.rect.h * 0.12)) * min(1.25, max(0.85, ui.k())))
+        return int(max(48, min(112, self.rect.h * 0.1)) * min(1.25, max(0.85, ui.k())))
 
     def clock_pos(self):
-        return (self.rect.centerx, self.shell.status_h + int(self.rect.h * 0.07))
+        return (self.rect.centerx, self.shell.status_h + int(self.rect.h * 0.04))
 
     def date_y(self):
-        return self.clock_pos()[1] + int(self.clock_size() * 1.02) + ui.px(12)
-
-    # The wallpapers carry the IFelx mark in the middle, so the home items
-    # sit low, above the dock (bottom up: dock, folders, usage widget).
-    def folder_size(self):
-        icon = ui.px(64)
-        return max(ui.px(112), icon + ui.px(30)), icon + ui.px(44)
-
-    def folder_cols(self):
-        n = len(self.cfg.get("folders", []))
-        return max(1, min(n or 1, (self.rect.w - 40) // self.folder_size()[0]))
-
-    def folders_top(self):
-        n = len(self.cfg.get("folders", []))
-        rows = (n + self.folder_cols() - 1) // self.folder_cols()
-        return self.dock_rect().y - ui.px(40) - rows * self.folder_size()[1]
+        return self.clock_pos()[1] + int(self.clock_size() * 1.02) + ui.px(10)
 
     def usage_rect(self):
         if not self.cfg.get("usage_widget"):
             return None
         w = min(ui.px(600), self.rect.w - 40)
         r = pygame.Rect(0, 0, w, ui.px(100))
-        r.midbottom = (self.rect.centerx, self.folders_top() - ui.px(18))
-        r.y = max(r.y, self.date_y() + ui.px(40))
+        r.midtop = (self.rect.centerx, self.date_y() + ui.px(40))
         return r
 
-    def folder_rects(self):
-        folders = self.cfg.get("folders", [])
-        tw, th_ = self.folder_size()
-        cols = self.folder_cols()
-        top = self.folders_top()
-        out = []
-        for i in range(len(folders)):
-            n_row = min(cols, len(folders) - (i // cols) * cols)
-            x0 = self.rect.centerx - (n_row * tw) // 2
-            out.append(pygame.Rect(x0 + (i % cols) * tw, top + (i // cols) * th_, tw, th_))
-        return out
+    def desktop_rect(self):
+        top = self.date_y() + ui.px(46)
+        u = self.usage_rect()
+        if u is not None:
+            top = u.bottom + ui.px(22)
+        bottom = self.dock_rect().y - ui.px(14)
+        side = ui.px(24)
+        return pygame.Rect(side, top, max(0, self.rect.w - 2 * side), max(0, bottom - top))
 
-    def folder_icon_rect(self, i):
-        t = self.folder_rects()[i]
-        icon = ui.px(64)
-        return pygame.Rect(t.centerx - icon // 2, t.y + ui.px(6), icon, icon)
+    def item_rect(self, item):
+        """The icon of a desktop item: ("app", id) or ("folder", i)."""
+        i = self._grid_index(item)
+        return self.grid.icon_rect(i) if i >= 0 else None
 
     def pinned(self):
         out = []
@@ -149,10 +174,22 @@ class Home:
         for a, r in self.dock_rects():
             if r.inflate(ui.px(14), ui.px(14)).collidepoint(pos):
                 return ("dock", a.id)
-        for i, r in enumerate(self.folder_rects()):
-            if r.collidepoint(pos):
-                return ("folder", i)
+        i = self.grid.index_at(pos)
+        if i >= 0:
+            it = self.grid.apps[i]
+            return ("folder", it.index) if isinstance(it, FolderItem) else ("app", it.id)
         return None
+
+    def _grid_index(self, item):
+        if not item or item[0] not in ("app", "folder"):
+            return -1
+        for i, it in enumerate(self.grid.apps):
+            if isinstance(it, FolderItem):
+                if item == ("folder", it.index):
+                    return i
+            elif item == ("app", it.id):
+                return i
+        return -1
 
     # status bar and nav bar
     def status_rect(self):
@@ -181,20 +218,25 @@ class Home:
     # -- events ----------------------------------------------------------------
     def handle_event(self, e):
         sh = self.shell
+        self.sync()
         if e.type == pygame.MOUSEMOTION:
             self.hover = self.item_at(e.pos)
             self.nav_hover = self.nav_at(e.pos)
+            self.grid.hover = self._grid_index(self.hover) if not self.drag.active else -1
             if self.drag.active:
                 self.drag.move(e.pos)
                 kind = self.drag.data[0] if self.drag.data else None
-                if self.drag.moved and self.drag.dy < -ui.px(12) and abs(self.drag.dy) > abs(self.drag.dx):
-                    start = self.drag.start
-                    self.drag.end()
-                    self.pressed = None
-                    if kind == "nav":
+                if not self.drag.moved:
+                    return
+                if kind == "nav":
+                    if self.drag.dy < -ui.px(12) and abs(self.drag.dy) > abs(self.drag.dx):
+                        self.drag.end()
                         sh.recents.open()
-                    else:
-                        sh.drawer.start_pull(start, e.pos)
+                    return
+                self.pressed = None
+                self.grid.pressed = -1
+                if kind != "dock":
+                    self.grid.scroll_to(self._scroll0 - self.drag.dy, smooth=False)
             return
         if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
             if self.status_rect().collidepoint(e.pos):
@@ -205,7 +247,9 @@ class Home:
                 return
             item = self.item_at(e.pos)
             self.drag.begin(e.pos, item)
+            self._scroll0 = self.grid.scroll
             self.pressed = item
+            self.grid.pressed = self._grid_index(item)
             return
         if e.type == pygame.MOUSEBUTTONUP and e.button == 1:
             if not self.drag.active:
@@ -213,6 +257,7 @@ class Home:
             data, moved = self.drag.data, self.drag.moved
             self.drag.end()
             self.pressed = None
+            self.grid.pressed = -1
             if moved or data is None:
                 return
             if data[0] == "nav":
@@ -230,18 +275,13 @@ class Home:
                 sh.panel.open(1)
             elif self.nav_rect().collidepoint(pos) and e.y > 0:
                 sh.recents.open()
-            elif e.y < 0:
-                sh.drawer.open()
+            else:
+                self.grid.scroll_to(self.grid.scroll - e.y * ui.px(90))
             return
-        if e.type == pygame.TEXTINPUT and e.text.strip():
-            sh.drawer.open(query=e.text)
-            return
-        if e.type == pygame.KEYDOWN and e.key == pygame.K_UP:
-            sh.drawer.open()
 
     def activate(self, item):
         kind, v = item
-        if kind == "dock":
+        if kind in ("dock", "app"):
             app = self.shell.registry.get(v)
             if app is not None:
                 self.shell.open_app(app)
@@ -252,9 +292,10 @@ class Home:
         sh = self.shell
         item = self.item_at(pos)
         ov = ODE().overlays
-        if item and item[0] == "dock":
-            ov.context_menu([("Open", lambda: self.activate(item)),
-                             ("Unpin from dock", lambda: sh.unpin(item[1]))], pos)
+        if item and item[0] in ("dock", "app"):
+            app = sh.registry.get(item[1])
+            if app is not None:
+                ov.context_menu(sh.app_menu(app), pos)
         elif item and item[0] == "folder":
             i = item[1]
             ov.context_menu([("Open", lambda: self.activate(item)),
@@ -263,13 +304,13 @@ class Home:
                              ("Delete folder", lambda: self.delete_folder(i))], pos)
         else:
             ov.context_menu([("New folder…", self.new_folder),
-                             ("All apps", sh.drawer.open),
                              ("Settings", sh.open_settings)], pos)
 
     def new_folder(self):
         def ok(name):
             self.cfg["folders"].append({"name": name, "apps": []})
             self.cfg.save()
+            self.sync()
         return ask_text("New folder", "Folder", ok, ok="Create")
 
     def rename_folder(self, i):
@@ -279,6 +320,7 @@ class Home:
             if 0 <= i < len(folders):
                 folders[i]["name"] = name
                 self.cfg.save()
+                self.sync()
         return ask_text("Rename folder", folders[i]["name"], ok, ok="Rename")
 
     def delete_folder(self, i):
@@ -289,12 +331,14 @@ class Home:
             if yes and 0 <= i < len(folders) and folders[i]["name"] == name:
                 del folders[i]
                 self.cfg.save()
-        return confirm("Delete folder?", "The folder \"%s\" is removed. Its apps stay installed." % name,
+                self.sync()
+        return confirm("Delete folder?", "The folder \"%s\" is removed. Its apps go back on the desktop." % name,
                        on_result=done, yes="Delete", no="Cancel", danger=True)
 
     # -- drawing ---------------------------------------------------------------
     def draw(self, surface):
         t = ui.th()
+        self.sync()
         cx, cy = self.clock_pos()
         fg, muted = self.on_wall()
         ui.text_on_picture(surface, clock_text(self.cfg.get("clock_24h", True)), self.clock_size(), fg,
@@ -303,7 +347,7 @@ class Home:
         u = self.usage_rect()
         if u is not None:
             self.draw_usage(surface, u)
-        self.draw_folders(surface)
+        self.grid.draw(surface, empty_text=None, name_color=fg, on_picture=True)
         self.draw_dock(surface)
 
     def draw_usage(self, surface, r):
@@ -332,35 +376,25 @@ class Home:
                     col = t["danger"]
                 ui.box(surface, col, fill, 3)
 
-    def draw_folders(self, surface):
+    def draw_folder_icon(self, surface, i, ir, hov):
         t = ui.th()
         fg, _muted = self.on_wall()
         folders = self.cfg.get("folders", [])
-        for i, tr in enumerate(self.folder_rects()):
-            ir = self.folder_icon_rect(i)
-            hov = self.hover == ("folder", i)
-            if self.pressed == ("folder", i):
-                ir = ir.inflate(-4, -4)
-            ui.box(surface, fg if not hov else t["accent"], ir, int(ir.w * 0.3),
-                   alpha=34 if not hov else 120)
-            pygame.draw.rect(surface, t["border"], ir, 1, border_radius=int(ir.w * 0.3))
-            apps = [self.shell.registry.get(a) for a in folders[i].get("apps", [])]
-            apps = [a for a in apps if a is not None][:4]
-            m = (ir.w - ui.px(14)) // 2
-            for j, a in enumerate(apps):
-                mr = pygame.Rect(ir.x + ui.px(5) + (j % 2) * (m + ui.px(4)),
-                                 ir.y + ui.px(5) + (j // 2) * (m + ui.px(4)), m, m)
-                ui.draw_app_icon(surface, a, mr)
-            name = ui.ellipsize(folders[i].get("name", "Folder"), t["small_font_size"], tr.w - ui.px(8))
-            ui.text_on_picture(surface, name, t["small_font_size"], fg, (tr.centerx, ir.bottom + ui.px(8)), "midtop")
+        if not 0 <= i < len(folders):
+            return
+        ui.box(surface, fg if not hov else t["accent"], ir, int(ir.w * 0.3), alpha=34 if not hov else 120)
+        pygame.draw.rect(surface, t["border"], ir, 1, border_radius=int(ir.w * 0.3))
+        apps = [self.shell.registry.get(a) for a in folders[i].get("apps", [])]
+        apps = [a for a in apps if a is not None][:4]
+        m = (ir.w - ui.px(14)) // 2
+        for j, a in enumerate(apps):
+            mr = pygame.Rect(ir.x + ui.px(5) + (j % 2) * (m + ui.px(4)),
+                             ir.y + ui.px(5) + (j // 2) * (m + ui.px(4)), m, m)
+            ui.draw_app_icon(surface, a, mr)
 
     def draw_dock(self, surface):
         t = ui.th()
         d = self.dock_rect()
-        # the hint that the drawer is one swipe away
-        cx, cy, s = d.centerx, d.y - ui.px(14), ui.px(7)
-        pygame.draw.lines(surface, self.on_wall()[1], False,
-                          [(cx - s * 1.6, cy + s * 0.5), (cx, cy - s * 0.5), (cx + s * 1.6, cy + s * 0.5)], 2)
         ui.box(surface, t["surface"], d, d.h // 2 if d.h < ui.px(100) else ui.px(32), alpha=200)
         pygame.draw.rect(surface, t["border"], d, 1, border_radius=d.h // 2)
         for a, r in self.dock_rects():
@@ -494,14 +528,7 @@ class FolderLayer(ui.Layer):
         elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 3:
             i = self.grid.index_at(e.pos)
             if i >= 0:
-                app = self.grid.apps[i]
-                ODE().overlays.context_menu([
-                    ("Open", lambda: sh.open_app(app)),
-                    ("Unpin from dock" if sh.is_pinned(app.id) else "Pin to dock",
-                     lambda: sh.toggle_pin(app.id)),
-                    None,
-                    ("Remove from folder", lambda: self.remove(app.id)),
-                ], e.pos)
+                ODE().overlays.context_menu(sh.app_menu(self.grid.apps[i]), e.pos)
         return True
 
     def remove(self, app_id):
@@ -528,4 +555,4 @@ class FolderLayer(ui.Layer):
             return
         ui.text(surface, self.folder().get("name", "Folder"), t["font_size"] + 4, t["text"],
                 (b.centerx, b.y + ui.px(20)), "midtop", bold=True)
-        self.grid.draw(surface, empty_text="Empty: add apps from the app list")
+        self.grid.draw(surface, empty_text="Empty: right-click an app on the desktop to add it")

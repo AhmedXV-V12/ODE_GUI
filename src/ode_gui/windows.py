@@ -2,8 +2,9 @@
 
 Built-in apps open as ODE windows over the home screen, with minimise,
 maximise and close in the title bar. External apps run as their own
-process; they are listed in recents too, and closing their card stops
-the process.
+process; they are listed in recents too, and closing their card closes
+the program. On X11 without a window manager (the shell is the system's
+screen) their windows are placed, raised and closed through x11.py.
 """
 import time
 
@@ -14,6 +15,9 @@ from ODE import ODE, anim, icons, toast, window
 from . import ui
 from .apps import launch
 from .builtin_apps import BUILTINS
+from .x11 import process_tree
+
+CLOSE_WAIT = 4.0        # seconds a program gets to close its windows before it is stopped
 
 
 class AppWindow(window):
@@ -150,6 +154,7 @@ class Task:
         self.cleanup = None
         self.snapshot = None
         self.started = time.time()
+        self.xwins = []         # its windows on X11
 
     @property
     def title(self):
@@ -165,6 +170,10 @@ class TaskManager:
         self.tasks = []
         self.parked = None          # windows hidden while a layer is open
         self._opened = 0
+        self.x = None               # x11.X11 when the shell is the X screen
+        self.shell_win = None       # the shell's own X window
+        self.front = None           # the program whose windows are in front of the shell
+        self.closing = []           # (task, since): programs asked to close
 
     @property
     def ov(self):
@@ -234,6 +243,16 @@ class TaskManager:
                 pass
 
     def close_task(self, task):
+        if self.front is task:
+            self.x_home()
+        if task.window is None and task.xwins and self.x is not None and task.proc is not None \
+                and task.proc.poll() is None:
+            for w in task.xwins:
+                self.x.close(w)
+            self.closing.append((task, time.time()))
+            if task in self.tasks:
+                self.tasks.remove(task)
+            return
         if task.window is not None:
             if self.parked is not None and task.window in self.parked:
                 self.parked.remove(task.window)
@@ -261,7 +280,10 @@ class TaskManager:
             self.tasks.append(task)     # most recent last
         w = task.window
         if w is None:
+            if task.xwins and self.x is not None:
+                self.x_front(task)
             return
+        self.x_home()
         if w.minimised:
             w.restore()
         elif w.is_open:
@@ -270,16 +292,57 @@ class TaskManager:
             w.open()
 
     def minimise_all(self):
+        self.x_home()
         for w in self.windows():
             if not w.minimised:
                 w.minimise()
+
+    # -- programs' windows on X11 --------------------------------------------------
+    def attach_x(self, x, shell_win):
+        self.x = x
+        self.shell_win = shell_win
+
+    def track(self, front_new=True):
+        """Find the windows of running programs. A new window is put in the
+        work area and, unless front_new is False, brought to the front."""
+        if self.x is None:
+            return
+        area = self.shell.work_area()
+        for t in list(self.tasks):
+            if t.proc is None or t.proc.poll() is not None:
+                continue
+            wins = self.x.windows_of(process_tree(t.proc.pid))
+            new = [w for w in wins if w not in t.xwins]
+            t.xwins = wins
+            for w in new:
+                self.x.place(w, (area.x, area.y, area.w, area.h))
+            if new and front_new:
+                self.tasks.remove(t)
+                self.tasks.append(t)
+                self.x_front(t)
+            if self.front is t and not wins:
+                self.x_home()
+
+    def x_front(self, task):
+        for w in task.xwins:
+            self.x.front(w)
+        self.front = task
+
+    def x_home(self):
+        """The shell's own window in front: home screen, panel, recents."""
+        if self.x is not None and self.front is not None:
+            self.front = None
+            if not self.shell_win:
+                self.shell_win = self.x.own_window()
+            if self.shell_win:
+                self.x.front(self.shell_win)
 
     def top_window(self):
         wins = [w for w in self.ov.windows if isinstance(w, AppWindow)]
         return wins[-1] if wins else None
 
     def park(self):
-        """Hide the windows while the drawer/panel/recents is open."""
+        """Hide the windows while the panel, recents or a folder is open."""
         if self.parked is None:
             self.parked = list(self.ov.windows)
             self.ov.windows.clear()
@@ -306,6 +369,19 @@ class TaskManager:
         for t in list(self.tasks):
             if t.proc is not None and t.proc.poll() is not None:
                 self.tasks.remove(t)
+                if self.front is t:
+                    self.x_home()
+        now = time.time()
+        for item in list(self.closing):
+            t, since = item
+            if t.proc.poll() is not None:
+                self.closing.remove(item)
+            elif now - since >= CLOSE_WAIT:
+                try:
+                    t.proc.terminate()
+                except OSError:
+                    pass
+                self.closing.remove(item)
 
     # -- pictures for recents ----------------------------------------------------
     def take_snapshot(self, task, size):
@@ -529,8 +605,8 @@ class RecentsLayer(ui.Layer):
                 big = pygame.Rect(0, 0, ui.px(88), ui.px(88))
                 big.center = (r.centerx, r.centery - ui.px(20))
                 ui.draw_app_icon(surface, task.app, big)
-                ui.text(surface, "Running in its own window", t["small_font_size"], t["text_muted"],
-                        (r.centerx, big.bottom + ui.px(18)), "midtop")
+                ui.text(surface, "Running" if not task.xwins else "Click to show", t["small_font_size"],
+                        t["text_muted"], (r.centerx, big.bottom + ui.px(18)), "midtop")
             pygame.draw.rect(surface, t["border"], r, 1, border_radius=ui.px(22))
         cl = self.clear_rect().move(0, lift)
         ui.box(surface, t["surface"], cl, cl.h // 2)

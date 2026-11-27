@@ -1,16 +1,19 @@
 # ODE_GUI - roadmap
 
 A light, complete graphical shell built on ODE 2.0 (`ODE.py`). Status:
-**0.1.0 (2026-11-27): milestones 1-6 and 8 done, 7 (Linux build) done
-except the start-on-boot entry, 9 waits for the owner's go-ahead.**
+**0.2.0 (2026-11-27): milestones 1-8 done (the start-on-boot entry is
+IFelxmOS's ode-gui.service, running `ode-gui session`), 9 waits for the
+owner's go-ahead.**
 
 ## Decisions so far
 
 - Name: ODE_GUI. Separate public repository on GitHub, AGPL-3.0, takes
   `ODE.py` from the ODE repo (same model as ODE installer).
-- Targets: Windows (to review and test) and Linux (the shell that goes
-  into the IFelxOS1.1 image). The IFelxOS1.1 project is a separate project
-  and is not touched by this roadmap.
+- Targets: Windows (to review and test) and Linux: the screen of
+  IFelxmOS 1.0 (IFelxOS2.5 without IFelxUi). The IFelxOS1.1 project is a
+  separate project and is not touched by this roadmap.
+- 2026-11-27, the owner: no app drawer like Android; the apps are on the
+  desktop, and deleting one there removes it from the system for real.
 - Build: Nuitka single file, same as ODE (`tools/build-elf.sh`).
 - Look: similar to Android on phones and tablets (not desktop Android):
   an app grid, a pull-down panel and a home screen. The IFelx identity,
@@ -22,10 +25,10 @@ except the start-on-boot entry, 9 waits for the owner's go-ahead.**
    - Clock and date.
    - Optional usage widget (CPU / RAM / battery), off by default.
    - Folders and a row of pinned apps.
-2. **App drawer**
-   - Swipe up from the bottom (or press a key) to see all installed apps.
-   - Scrolling grid, search on top.
-   - Lists every app found in the system menu, including apps added later.
+2. **Desktop** (replaced the app drawer in 0.2)
+   - Every installed app as an icon on the home screen, folders first.
+   - Apps added or removed later appear or go by themselves.
+   - Right-click: open, pin, folders, uninstall (removes it from the system).
 3. **Pull-down panel (top)**
    - Notifications list, and a "clear all" button.
    - Power actions: Power off and Restart (with a confirm dialog).
@@ -33,7 +36,7 @@ except the start-on-boot entry, 9 waits for the owner's go-ahead.**
    - Pull down again to see the full notification list.
 4. **Settings**
    - Theme (dark / light / custom JSON), font size, window or fullscreen.
-   - Reachable from the panel and from the app drawer.
+   - Reachable from the panel, the dock and the desktop. Wi-Fi (0.2).
 5. **Windows for apps**
    - Apps open as windows (`window` widget) on top of the home screen.
    - Optional: full-screen apps on small screens.

@@ -35,13 +35,15 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DESKTOP_NAME = "ODE_GUI"         # for OnlyShowIn= / NotShowIn= in .desktop files
+RUN_AS_SESSION_USER = True       # a root shell starts apps as the person's account (tests turn it off)
 
 
 class AppEntry:
-    """One app in the drawer."""
+    """One app on the desktop. package is the record of what installed it
+    (see packages.py), or None when it cannot be removed from the shell."""
 
     def __init__(self, id, name, command=None, builtin=None, icon=None, color=None,
-                 source="json", keywords=(), comment=""):
+                 source="json", keywords=(), comment="", desktop_file=None, package=None):
         self.id = str(id)
         self.name = str(name)
         self.command = command
@@ -51,6 +53,8 @@ class AppEntry:
         self.source = source
         self.keywords = tuple(keywords or ())
         self.comment = comment or ""
+        self.desktop_file = desktop_file
+        self.package = package
 
     def __repr__(self):
         return "AppEntry(%r, %r)" % (self.id, self.name)
@@ -144,6 +148,14 @@ def _in_root(root, path):
     return os.path.join(root, path.lstrip("/"))
 
 
+def _system_path(root, path):
+    """The reverse of _in_root: where a file in root is, seen from that system."""
+    if _local(root):
+        return path
+    rel = os.path.relpath(path, root).replace(os.sep, "/")
+    return "/" if rel == "." else "/" + rel
+
+
 def _which(name, root="/"):
     if _local(root):
         return shutil.which(name)
@@ -212,7 +224,8 @@ def parse_desktop_file(path, root="/", app_id=None):
     keywords = [k for k in d.get("Keywords", "").split(";") if k]
     app_id = app_id or ("desktop:" + os.path.basename(path)[:-len(".desktop")])
     return AppEntry(app_id, name, command=argv, icon=find_icon(d.get("Icon", ""), root), source="system",
-                    keywords=keywords, comment=d.get("Comment", ""))
+                    keywords=keywords, comment=d.get("Comment", ""),
+                    desktop_file=_system_path(root, path))
 
 
 def find_icon(name, root="/"):
@@ -302,18 +315,20 @@ def xv4_apps(root="/"):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if not isinstance(m, dict):
-            continue
+        if not isinstance(m, dict) or m.get("kind") == "system":
+            continue            # a system record: system_apps() pairs it with its .desktop file
         name, exe, folder = m.get("name"), m.get("exec_path"), m.get("install_path")
         if not name or not exe:
             continue
         app_id = "xv4:" + name
+        package = {"kind": "xv4", "name": name, "manifest": _system_path(root, mpath)}
         desk = _find_file(_in_root(root, folder), ".desktop") if folder else None
         if desk:
             e = parse_desktop_file(desk, root, app_id=app_id)
             if e is None:
                 continue
             e.source = "xv4"
+            e.package = package
             argv = e.argv()
             # a packaged .desktop often names its program relative to its folder
             if argv and not argv[0].startswith("/") and not _which(argv[0], root):
@@ -325,7 +340,7 @@ def xv4_apps(root="/"):
         if not is_gui_program(_in_root(root, exe)):
             continue
         icon = find_icon(name, root) or (_find_file(_in_root(root, folder), ".png") if folder else None)
-        out.append(AppEntry(app_id, name, command=[exe], icon=icon, source="xv4"))
+        out.append(AppEntry(app_id, name, command=[exe], icon=icon, source="xv4", package=package))
     # xv4 2.x: a text manifest, and the files it put in INSTALL_DIR
     for mpath in sorted(glob.glob(os.path.join(_in_root(root, "/var/lib/xv4/packages"), "*", "manifest"))):
         try:
@@ -345,12 +360,36 @@ def xv4_apps(root="/"):
                 info[k.strip()] = v.strip()
         name = info.get("PACKAGE") or os.path.basename(os.path.dirname(mpath))
         inst = info.get("INSTALL_DIR", "/usr/local/bin").rstrip("/")
+        package = {"kind": "xv4-2", "name": name, "manifest": _system_path(root, mpath),
+                   "files": [inst + "/" + fn for fn in files if "/" not in fn]}
         for fn in files:
             exe = inst + "/" + fn
             if is_gui_program(_in_root(root, exe)):
                 out.append(AppEntry("xv4:" + name, name, command=[exe], icon=find_icon(name, root),
-                                    source="xv4"))
+                                    source="xv4", package=package))
                 break
+    return out
+
+
+def system_records(root="/"):
+    """Records of apps that came with the system image (no package
+    manager there): /dex/db/<name>/manifest.json with "kind": "system" and
+    the list of their "files". {desktop file: package} for every record
+    whose files include a .desktop file."""
+    out = {}
+    for mpath in sorted(glob.glob(os.path.join(_in_root(root, "/dex/db"), "*", "manifest.json"))):
+        try:
+            with open(mpath, "r", encoding="utf-8") as f:
+                m = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(m, dict) or m.get("kind") != "system" or not isinstance(m.get("files"), list):
+            continue
+        pkg = {"kind": "system", "name": m.get("name") or os.path.basename(os.path.dirname(mpath)),
+               "manifest": _system_path(root, mpath)}
+        for f in m["files"]:
+            if isinstance(f, str) and f.endswith(".desktop"):
+                out[f] = pkg
     return out
 
 
@@ -369,6 +408,9 @@ def system_apps(root="/"):
             else:
                 found.pop(key, None)    # a user file can hide a system one
     apps = list(found.values())
+    records = system_records(root)
+    for a in apps:
+        a.package = records.get(a.desktop_file)
     names = {a.name.casefold() for a in apps}
     for e in xv4_apps(root):
         if e.name.casefold() not in names:
@@ -378,18 +420,48 @@ def system_apps(root="/"):
 
 # ---------------------------------------------------------------- registry
 class AppRegistry:
-    """Collects the apps from every source. refresh() reads them again,
-    which the drawer does each time it opens (so new apps show up)."""
+    """Collects the apps from every source. refresh() reads them again;
+    the shell does that every few seconds, so new apps show up."""
 
     system_reader = staticmethod(system_apps)
+
+    # the system whose app folders stamp() watches
+    watch_root = "/"
 
     def __init__(self, config_dir, use_system=True):
         self.config_dir = config_dir
         self.use_system = use_system
         self.apps = []
         self._by_id = {}
+        self._stamp = None
+
+    def stamp(self):
+        """When the places apps come from last changed."""
+        paths = [os.path.join(self.config_dir, "apps.json"), os.path.join(self.config_dir, "apps")]
+        if self.use_system:
+            r = self.watch_root
+            paths += desktop_dirs(r) + [_in_root(r, "/dex/db"), _in_root(r, "/var/lib/xv4/packages")]
+        out = []
+        for p in paths:
+            # names and times of what is inside: a folder's own time can stay the
+            # same when a file comes and goes within one clock tick
+            try:
+                if os.path.isdir(p):
+                    with os.scandir(p) as it:
+                        out.append((p, tuple(sorted((e.name, e.stat(follow_symlinks=False).st_mtime_ns)
+                                                    for e in it))))
+                else:
+                    st = os.stat(p)
+                    out.append((p, st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append((p, None))
+        return tuple(out)
+
+    def changed(self):
+        return self.stamp() != self._stamp
 
     def refresh(self):
+        self._stamp = self.stamp()
         merged = {}
         sources = [builtin_apps(),
                    load_json_apps(os.path.join(self.config_dir, "apps.json")),
@@ -413,15 +485,84 @@ class AppRegistry:
         return [e for e in self.apps if e.matches(query)]
 
 
+def session_user():
+    """The account programs run as when the shell is root (the system's
+    screen): ODE_GUI_USER, else the first ordinary account (uid 1000-59999
+    with a login shell), the same rule as IFelxUi's ifelx-run. None when
+    there is no such account."""
+    import pwd
+    want = os.environ.get("ODE_GUI_USER")
+    if want:
+        try:
+            p = pwd.getpwnam(want)
+            return p if p.pw_uid != 0 else None
+        except KeyError:
+            return None
+    for p in sorted(pwd.getpwall(), key=lambda p: p.pw_uid):
+        if 1000 <= p.pw_uid < 60000 and not p.pw_shell.endswith(("nologin", "false")):
+            return p
+    return None
+
+
+def _user_env(user):
+    """A clean environment for a program run as user, with its runtime
+    folder, a copy of the X cookie it owns, and a log for what it prints."""
+    run = "/run/user/%d" % user.pw_uid
+    os.makedirs(run, mode=0o700, exist_ok=True)
+    os.chown(run, user.pw_uid, user.pw_gid)
+    os.chmod(run, 0o700)
+    env = {"HOME": user.pw_dir, "USER": user.pw_name, "LOGNAME": user.pw_name,
+           "SHELL": user.pw_shell or "/bin/sh", "XDG_RUNTIME_DIR": run,
+           "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/games", "LANG": os.environ.get("LANG", "C.UTF-8"),
+           "XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": DESKTOP_NAME}
+    if os.environ.get("DISPLAY"):
+        env["DISPLAY"] = os.environ["DISPLAY"]
+    cookie = os.environ.get("XAUTHORITY")
+    if cookie and os.path.isfile(cookie):
+        mine = os.path.join(run, "Xauthority")
+        with open(cookie, "rb") as f:
+            data = f.read()
+        fd = os.open(mine + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chown(mine + ".new", user.pw_uid, user.pw_gid)
+        os.replace(mine + ".new", mine)
+        env["XAUTHORITY"] = mine
+    if user.pw_dir and not os.path.isdir(user.pw_dir):
+        os.makedirs(user.pw_dir, mode=0o700, exist_ok=True)
+        os.chown(user.pw_dir, user.pw_uid, user.pw_gid)
+    groups = os.getgrouplist(user.pw_name, user.pw_gid)
+    return env, groups, run
+
+
 def launch(entry):
-    """Start an external app. Returns the Popen object (raises OSError)."""
+    """Start an external app. Returns the Popen object (raises OSError).
+    When the shell runs as root (the system's screen on Linux), the app
+    runs as the person's account, never as root: with no such account it
+    is not started."""
     argv = entry.argv()
     if not argv:
         raise OSError("no command for %s" % entry.name)
     kw = {}
+    out = subprocess.DEVNULL
     if sys.platform.startswith("win"):
         kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     else:
         kw["start_new_session"] = True
-    return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, close_fds=True, **kw)
+        if RUN_AS_SESSION_USER and os.geteuid() == 0:
+            user = session_user()
+            if user is None:
+                raise OSError("there is no ordinary account to run %s as (apps never run as root)" % entry.name)
+            env, groups, run = _user_env(user)
+            log = os.path.join(run, "app-%s.log" % _slug(entry.id))
+            fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.fchown(fd, user.pw_uid, user.pw_gid)
+            out = os.fdopen(fd, "wb")
+            kw.update(user=user.pw_uid, group=user.pw_gid, extra_groups=groups, env=env,
+                      cwd=user.pw_dir if os.path.isdir(user.pw_dir) else "/")
+    try:
+        return subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT
+                                if out is not subprocess.DEVNULL else subprocess.DEVNULL, close_fds=True, **kw)
+    finally:
+        if out is not subprocess.DEVNULL:
+            out.close()

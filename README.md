@@ -3,34 +3,35 @@
 # ODE_GUI
 
 ODE_GUI is a light graphical shell in the style of a phone or tablet: a
-home screen, an app drawer, a pull-down panel, apps in windows and a
+desktop with every installed app, a pull-down panel, apps in windows and a
 recents overview. It is built on [ODE](https://github.com/AhmedXV-V12/ODE)
 2.0 (one Python file on top of pygame) and uses the IFelx look.
 
-It runs on Windows (to review and test it) and on Linux (as the shell of
-a light system image).
+It runs on Windows (to review and test it) and on Linux, where it is the
+whole screen of the IFelxmOS system (`ode-gui session`).
 
 ![Home screen](docs/screenshots/home-dark.png)
 
-## What is in 0.1
+## What is in 0.2
 
 | Part | What it does |
 | --- | --- |
-| Home screen | IFelxOS wallpaper, clock and date, folders, a dock of pinned apps. Optional CPU / RAM / battery widget (off by default) |
-| App drawer | Swipe up (or wheel, Up key, F2, Super key, or just start typing). The apps installed in the system (`.desktop` files and xv4 packages) in a scrolling grid, with search. Apps installed later show up the next time it opens |
+| Desktop | IFelxOS wallpaper, clock and date, and every app installed in the system (`.desktop` files and xv4 packages) as icons, folders first. Apps installed or removed later appear or go by themselves. A dock of pinned apps. Optional CPU / RAM / battery widget (off by default) |
+| Uninstall | Right-click an app, Uninstall, and it is removed from the system, files and all, after a question. Only apps whose installation is recorded (xv4 packages, apps of the system image) are offered |
 | Top panel | Pull down from the top (or click the status bar, F4). Quick settings (Settings, dark theme, usage widget), notifications with "Clear all"; pull down again for the full list. The power button opens the power sheet |
 | Power sheet | Power off, Restart, Sleep and Log out as big round buttons. Power off, Restart and Log out ask first |
-| Apps | Installed apps run as their own program and are listed in recents. The shell's own Settings opens as a window over the home screen (minimise, maximise, close; full screen on small screens) |
+| Apps | Installed apps run as their own program, as the person's account, and are listed in recents. On the system's screen their windows sit between the status bar and the bottom bar. The shell's own Settings opens as a window over the desktop (minimise, maximise, close; full screen on small screens) |
 | Recents | Swipe up from the bottom bar (or F3): the open apps as cards. Click one to go back, drag one up to close it, or "Clear all" |
-| Settings | Wallpaper (the IFelxOS wallpapers or any picture), theme (dark, light or your own JSON file), text size, apps full screen, usage widget, 24-hour clock, About. Saved to a JSON file |
+| Settings | Wi-Fi (through iwd: scan, join with a password, leave), wallpaper (the IFelxOS wallpapers or any picture), theme (dark, light or your own JSON file), text size, apps full screen, usage widget, 24-hour clock, About. Saved to a JSON file |
 
-The drawer shows only apps that exist in the system, plus Settings. The
-pictures below were taken with the apps of an IFelxOS2.5 root filesystem
-(which has Chromium installed).
+The desktop shows only apps that exist in the system, plus Settings. The
+pictures below were taken with the apps of the IFelxmOS 1.0 system tree
+(Chromium and Settings).
 
 | | |
 | --- | --- |
-| ![App drawer](docs/screenshots/drawer.png) | ![Top panel](docs/screenshots/panel.png) |
+| ![Right-click an app](docs/screenshots/desktop-menu.png) | ![Uninstall asks first](docs/screenshots/uninstall-question.png) |
+| ![A folder on the desktop](docs/screenshots/home-folder.png) | ![Top panel](docs/screenshots/panel.png) |
 | ![Power sheet](docs/screenshots/power-sheet.png) | ![Asks before powering off](docs/screenshots/power-confirm.png) |
 | ![Settings](docs/screenshots/settings.png) | ![Recents](docs/screenshots/recents.png) |
 | ![Another IFelxOS wallpaper](docs/screenshots/home-glow.png) | ![Light theme with the usage widget](docs/screenshots/home-light-usage.png) |
@@ -39,7 +40,7 @@ On a phone-sized screen:
 
 | | | |
 | --- | --- | --- |
-| ![Phone home](docs/screenshots/phone-home.png) | ![Phone drawer](docs/screenshots/phone-drawer.png) | ![Phone settings](docs/screenshots/phone-settings.png) |
+| ![Phone home](docs/screenshots/phone-home.png) | ![Folder](docs/screenshots/folder.png) | ![Phone settings](docs/screenshots/phone-settings.png) |
 
 ## Run it
 
@@ -55,19 +56,32 @@ python run.py --fullscreen         # the whole screen
 The shell is the system's screen, so it has no window mode of its own
 in Settings; `--window` is only there to review and test it.
 
+### As the system's screen
+
+```sh
+ode-gui.bin session        # run by the system as root (IFelxmOS: ode-gui.service)
+```
+
+starts the X server on its own console (`ODE_GUI_VT`, default 2) with a
+new access cookie, runs the shell full screen on it, and stops the server
+when the shell ends. There is no window manager: the shell puts the
+windows of the programs it starts between its status bar and bottom bar,
+brings them to the front and asks them to close. Programs run as the
+first ordinary account (`ODE_GUI_USER` to choose another), never as root;
+what they print goes to `/run/user/<uid>/app-<name>.log`.
+
 `python -m ode_gui` works too when `src/` is on `PYTHONPATH`.
 
 ### Keys
 
 | Key | Does |
 | --- | --- |
-| F2 or Super | app drawer |
+| F2 or Super | desktop |
 | F3 | recents |
 | F4 | top panel |
 | F5 | settings |
-| Escape | back (closes the drawer, panel, folder, or the app in front) |
-| Ctrl+Escape | home |
-| typing on the home screen | opens the drawer with that search |
+| Escape | back (closes the panel, a folder, or the app in front) |
+| Ctrl+Escape | desktop |
 
 The bottom bar has Back, Home and Recents buttons as well.
 
@@ -110,6 +124,26 @@ An app file:
 string split like a shell would. `platform` is `linux`, `windows` or
 `any`.
 
+## Uninstalling
+
+An app can be removed from the desktop when the shell knows what
+installed it:
+
+- **xv4 3.x** (`/dex/db/<name>/manifest.json`): the same steps as
+  `xv4 remove` - the link in `symlink_path`, the folder in
+  `install_path`, then the record;
+- **xv4 2.x** (`/var/lib/xv4/packages/<name>/manifest`): the files it
+  lists in `INSTALL_DIR`, then the record;
+- **apps of the system image** (the image has no package manager): a
+  record `/dex/db/<name>/manifest.json` with `"kind": "system"` and the
+  `files` that belong to the app (folders are removed whole), e.g.
+  IFelxmOS's Chromium.
+
+Every path is checked before anything is deleted: absolute, plain, never
+a system folder itself (`/`, `/usr/lib`, `/etc`, `/dex/apps`, ...).
+Symbolic links are removed, never followed. The app also leaves the dock
+and the folders.
+
 ## Wallpapers
 
 `src/ode_gui/backgrounds/` holds the IFelxOS wallpapers, the same files
@@ -130,7 +164,7 @@ python run.py notify "Download done" "file.iso" --app Downloader
 
 The config folder is `$ODE_GUI_HOME`, else `%APPDATA%\ode_gui` on Windows,
 else `$XDG_CONFIG_HOME/ode_gui` (`~/.config/ode_gui`). It holds
-`settings.json`, the app lists above, `notifications/` and `notes.txt`.
+`settings.json`, the app lists above and `notifications/`.
 
 The power sheet runs `systemctl poweroff`, `systemctl reboot` and
 `systemctl suspend` on Linux; Log out ends the shell, which ends the
@@ -151,9 +185,10 @@ pip install pytest
 python -m pytest tests -q
 ```
 
-The tests run without a screen (`SDL_VIDEODRIVER=dummy`) and drive the
-shell with scripted mouse and key events through ODE's `app.frame`. They
-pass on Windows and on Linux.
+The tests (86) run without a screen (`SDL_VIDEODRIVER=dummy`) and drive
+the shell with scripted mouse and key events through ODE's `app.frame`;
+uninstalling is tested in a throw-away system tree, and program windows
+with a stand-in for X. They pass on Windows and on Linux.
 
 `python tools/screenshots.py --system-root /path/to/rootfs` renders
 `docs/screenshots` the same way, with a throw-away config folder and the
@@ -169,7 +204,8 @@ SDL_VIDEODRIVER=dummy build/ode-gui.bin --frames 60 --window 1280x800
 ```
 
 The binary carries Python, pygame, ODE with its fonts and themes, and
-ODE_GUI. It needs only the C library and a graphical session.
+ODE_GUI. It needs only the C library and a graphical session (or, for
+`session`, an X server: `Xorg` with the modesetting driver and libinput).
 
 ## ODE
 

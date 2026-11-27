@@ -2,7 +2,7 @@
 the shell and returns the window content, or (content, cleanup) when
 something must run when the window closes.
 
-Only Settings: every other app in the drawer is an app installed in the
+Only Settings: every other app on the desktop is an app installed in the
 system."""
 
 

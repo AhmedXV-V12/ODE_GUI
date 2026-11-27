@@ -5,7 +5,9 @@
 --system-root reads the installed apps (.desktop files, xv4 packages) of
 another system tree, e.g. an IFelxOS root filesystem; without it, the
 apps of the machine it runs on are used (none on Windows). It uses a
-throw-away config folder, so your own settings are not shown or changed.
+throw-away config folder, so your own settings are not shown or changed,
+and uninstalling is switched off: the Uninstall question is shown, never
+answered.
 """
 import argparse
 import os
@@ -25,6 +27,7 @@ import pygame  # noqa: E402
 
 import ode_gui  # noqa: E402,F401
 from ODE import ODE  # noqa: E402
+from ode_gui import packages  # noqa: E402
 from ode_gui.apps import AppRegistry, system_apps  # noqa: E402
 from ode_gui.config import Config  # noqa: E402
 from ode_gui.shell import make_app  # noqa: E402
@@ -74,26 +77,38 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     root = a.system_root
     AppRegistry.system_reader = staticmethod(lambda: system_apps(root))
+    packages.uninstall = lambda *args, **kw: []
     installed = [e.id for e in system_apps(root)]
     print("installed apps:", installed)
     data = {"usage_widget": False, "pinned": installed[:3] + ["settings"]}
-    if installed:
-        data["folders"] = [{"name": "Installed", "apps": installed[:4]}]
     s = Shots(a.out, (1280, 800), data)
     sh = s.sh
+    sh.system_root = root
     s.step([move((640, 500))])
     s.save("home-dark.png")
 
-    s.step([key(pygame.K_F2)])
-    s.save("drawer.png")
-    s.step([typed("se")])
-    s.save("drawer-search.png")
-    s.step([key(pygame.K_ESCAPE), key(pygame.K_ESCAPE)])
-
-    if sh.home.folder_rects():
-        s.step(click(sh.home.folder_icon_rect(0).center))
-        s.save("folder.png")
+    removable = [e for e in sh.registry.apps if packages.can_uninstall(e)]
+    if removable:
+        r = sh.home.item_rect(("app", removable[0].id))
+        s.step([move(r.center), E(pygame.MOUSEBUTTONDOWN, pos=r.center, button=3)])
+        s.step([move((r.centerx + 40, r.centery + 60))])
+        s.save("desktop-menu.png")
+        M_ov = ODE().overlays
+        M_ov.close_popup()
+        sh.ask_uninstall(removable[0])
+        s.step(settle=0.5)
+        s.save("uninstall-question.png")
         s.step([key(pygame.K_ESCAPE)])
+
+    sh.cfg["folders"] = [{"name": "Web", "apps": installed[:2]}]
+    sh.home.sync()
+    s.step([move((640, 500))])
+    s.save("home-folder.png")
+    s.step(click(sh.home.item_rect(("folder", 0)).center))
+    s.save("folder.png")
+    s.step([key(pygame.K_ESCAPE)])
+    sh.cfg["folders"] = []
+    sh.home.sync()
 
     for i in range(5):
         sh.notes.add("Example %d" % (i + 1), "Posted with: ode-gui notify \"Example\" \"text\"", "notify",
@@ -145,9 +160,6 @@ def main():
     ODE().configure(size=(540, 960), fullscreen=False)
     s.step()
     s.save("phone-home.png")
-    s.step([key(pygame.K_F2)])
-    s.save("phone-drawer.png")
-    s.step([key(pygame.K_ESCAPE)])
     sh.open_settings()
     s.step([move((10, 300))])
     s.save("phone-settings.png")

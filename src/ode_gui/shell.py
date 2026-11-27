@@ -1,24 +1,25 @@
-"""The shell: one ODE scene that holds the home screen and the layers
-that slide over it (drawer, top panel, recents, folder), the running
-apps, notifications and settings; and main(), the command line.
+"""The shell: one ODE scene that holds the home screen (the desktop) and
+the layers that slide over it (top panel, recents, folder, power), the
+running apps, notifications and settings; and main(), the command line.
 
 Keys (work everywhere unless a dialog is open):
-  F2 or Super    app drawer          F3   recents
+  F2 or Super    desktop             F3   recents
   F4             top panel           F5   settings
-  Ctrl+Escape    home                Escape  back
+  Ctrl+Escape    desktop             Escape  back
 """
 import argparse
+import os
 import subprocess
 import sys
+import threading
 
 import pygame
 
-from ODE import ODE, app, scene, toast
+from ODE import ODE, app, confirm, scene, toast
 
-from . import __version__, ui
+from . import __version__, packages, ui
 from .apps import AppRegistry
 from .config import Config
-from .drawer import DrawerLayer
 from .home import FolderLayer, Home
 from .notifications import NotificationCenter, post
 from .panel import PanelLayer
@@ -26,6 +27,7 @@ from .power import PowerLayer
 from .settings import apply_theme
 from .sysinfo import SysInfo
 from .windows import RecentsLayer, TaskManager
+from .x11 import X11
 
 
 def default_power_command(action):
@@ -42,9 +44,10 @@ def run_command(argv):
 
 class Shell(scene):
 
-    def __init__(self, cfg=None, registry=None, sysinfo=None, power_runner=None):
+    def __init__(self, cfg=None, registry=None, sysinfo=None, power_runner=None, system_root="/"):
         super().__init__()
         self.cfg = cfg if cfg is not None else Config.load()
+        self.system_root = system_root
         self.registry = registry or AppRegistry(self.cfg.dir)
         self.registry.refresh()
         self.notes = NotificationCenter(self.cfg.sub("notifications"))
@@ -52,7 +55,6 @@ class Shell(scene):
         self.power_runner = power_runner or run_command
         self.tasks = TaskManager(self)
         self.home = Home(self)
-        self.drawer = DrawerLayer(self)
         self.panel = PanelLayer(self)
         self.recents = RecentsLayer(self)
         self.folder = FolderLayer(self)
@@ -61,13 +63,18 @@ class Shell(scene):
         self.usage = None
         self.battery = None
         self._t_poll = 0.0
+        self._t_apps = 0.0
+        self._t_track = 0.0
+        self._resume = None
+        self._jobs_done = []
         self._t_usage = 99.0
         self._t_battery = 99.0
         self._size = None
         self.power_requests = []
         if not self.cfg.get("welcomed"):
             self.notes.add("Welcome to ODE_GUI",
-                           "Swipe up for all apps. Pull down from the top for this panel.", "ODE_GUI")
+                           "Your apps are on the desktop; right-click one for more. "
+                           "Pull down from the top for this panel.", "ODE_GUI")
             self.cfg["welcomed"] = True
             try:
                 self.cfg.save()
@@ -91,7 +98,7 @@ class Shell(scene):
 
     def layers(self):
         """Top first."""
-        return [self.power_sheet, self.folder, self.panel, self.drawer, self.recents]
+        return [self.power_sheet, self.folder, self.panel, self.recents]
 
     def top_layer(self):
         for l in self.layers():
@@ -112,10 +119,66 @@ class Shell(scene):
 
     # -- apps --------------------------------------------------------------------
     def refresh_apps(self):
-        return self.registry.refresh()
+        apps = self.registry.refresh()
+        self.home.sync()
+        if self.folder.is_open:
+            self.folder.refresh()
+        return apps
+
+    def app_menu(self, app):
+        """The right-click menu of an app (desktop, dock, folder)."""
+        items = [("Open", lambda: self.open_app(app)),
+                 ("Unpin from dock" if self.is_pinned(app.id) else "Pin to dock", lambda: self.toggle_pin(app.id))]
+        folders = self.cfg.get("folders", [])
+        if folders:
+            items.append(None)
+            for j, f in enumerate(folders):
+                inside = app.id in f.get("apps", [])
+                items.append((("Remove from " if inside else "Add to ") + f.get("name", "Folder"),
+                              (lambda j=j: self.toggle_in_folder(app.id, j))))
+        if packages.can_uninstall(app):
+            items.append(None)
+            items.append(("Uninstall…", lambda: self.ask_uninstall(app)))
+        return items
+
+    def ask_uninstall(self, app):
+        return confirm("Uninstall %s?" % app.name,
+                       "%s and its files are removed from the system. This cannot be undone." % app.name,
+                       on_result=lambda ok: ok and self.uninstall(app.id),
+                       yes="Uninstall", no="Cancel", danger=True)
+
+    def uninstall(self, app_id):
+        """Remove an app from the system (packages.py), and from the dock and
+        the folders. True when it is gone."""
+        app = self.registry.get(app_id)
+        if app is None:
+            return False
+        task = self.tasks.find(app_id)
+        if task is not None:
+            self.tasks.close_task(task)
+        try:
+            packages.uninstall(app, self.system_root)
+        except (packages.UninstallError, OSError) as e:
+            toast("Could not uninstall %s" % app.name, "danger")
+            self.notes.add("Could not uninstall %s" % app.name, str(e), "ODE_GUI")
+            self.refresh_apps()
+            return False
+        pins = self.cfg.get("pinned", [])
+        if app_id in pins:
+            pins.remove(app_id)
+        for f in self.cfg.get("folders", []):
+            if app_id in f.get("apps", []):
+                f["apps"].remove(app_id)
+        self.cfg.save()
+        self.refresh_apps()
+        toast("%s was uninstalled" % app.name)
+        return True
 
     def open_app(self, entry):
+        self._resume = None
         self.close_layers()
+        if entry.builtin:
+            self.tasks.x_home()
         return self.tasks.open_app(entry)
 
     def open_app_id(self, app_id):
@@ -126,6 +189,7 @@ class Shell(scene):
         return self.open_app_id("settings")
 
     def show_task(self, task):
+        self._resume = None
         self.close_layers()
         self.tasks.restore(task)
 
@@ -156,6 +220,7 @@ class Shell(scene):
         self.cfg.save()
         if self.folder.index == j:
             self.folder.refresh()
+        self.home.sync()
 
     # -- layers ------------------------------------------------------------------
     def layers_changed(self):
@@ -172,6 +237,7 @@ class Shell(scene):
         self.layers_changed()
 
     def go_home(self):
+        self._resume = None
         self.close_layers()
         self.tasks.minimise_all()
 
@@ -180,6 +246,9 @@ class Shell(scene):
         if top is not None:
             top.close()
             return "layer"
+        if self.tasks.front is not None:
+            self.tasks.x_home()
+            return "program"
         w = self.tasks.top_window()
         if w is not None:
             w.close()
@@ -255,7 +324,7 @@ class Shell(scene):
             return False
         k = e.key
         if k in (pygame.K_F2, pygame.K_LGUI, pygame.K_RGUI):
-            self.toggle(self.drawer)
+            self.go_home()
         elif k == pygame.K_F3:
             self.toggle(self.recents)
         elif k == pygame.K_F4:
@@ -277,10 +346,24 @@ class Shell(scene):
     def on_exit(self):
         self.tasks.close_all()
 
+    def sync_x(self):
+        """On X11: a layer or dialog needs the shell's window in front; when
+        it goes, the program that was in front comes back."""
+        tm = self.tasks
+        covered = self.top_layer() is not None or bool(ODE().overlays.modals)
+        tm.track(front_new=not covered)
+        if covered and tm.front is not None:
+            self._resume = tm.front
+            tm.x_home()
+        elif not covered and self._resume is not None:
+            t, self._resume = self._resume, None
+            if t in tm.tasks and tm.front is None and t.xwins:
+                tm.x_front(t)
+
     def nav_event(self, e, layer):
-        """The Back / Home / Recents bar stays usable over the drawer,
-        recents and folders (the panel covers it, so not there). True when
-        the event was for the bar."""
+        """The Back / Home / Recents bar stays usable over recents and
+        folders (the panel covers it, so not there). True when the event was
+        for the bar."""
         if layer is self.panel or (getattr(layer, "drag", None) is not None and layer.drag.active):
             return False
         home = self.home
@@ -308,14 +391,41 @@ class Shell(scene):
         self.home.handle_event(e)
         return True
 
+    def run_job(self, fn, done=None):
+        """fn() in a thread; done(result, or the exception) later, in the
+        shell's own loop (widgets are only touched there)."""
+        def work():
+            try:
+                r = fn()
+            except Exception as e:
+                r = e
+            self._jobs_done.append((done, r))
+        th = threading.Thread(target=work, daemon=True)
+        th.start()
+        return th
+
     def update(self, dt):
         dt = max(0.0, float(dt or 0))
+        while self._jobs_done:
+            done, r = self._jobs_done.pop(0)
+            if done is not None:
+                done(r)
         self._t_poll += dt
         if self._t_poll >= 1.0:
             self._t_poll = 0.0
             for n in self.notes.poll():
                 toast(n.title)
             self.tasks.poll()
+        if self.tasks.x is not None:
+            self._t_track += dt
+            if self._t_track >= 0.25:
+                self._t_track = 0.0
+                self.sync_x()
+        self._t_apps += dt
+        if self._t_apps >= 2.0:
+            self._t_apps = 0.0
+            if self.registry.changed():
+                self.refresh_apps()
         self._t_battery += dt
         if self._t_battery >= 15.0:
             self._t_battery = 0.0
@@ -332,11 +442,10 @@ class Shell(scene):
     def draw(self, surface):
         surface.blit(ui.wallpaper(surface.get_size(), self.cfg.get("wallpaper")), (0, 0))
         self.home.draw(surface)
-        if self.tasks.parked and not self.recents.shown and not self.drawer.shown:
+        if self.tasks.parked and not self.recents.shown:
             for w in self.tasks.parked:
                 w.draw(surface)
         self.recents.draw(surface)
-        self.drawer.draw(surface)
         self.folder.draw(surface)
         self.home.draw_status(surface)
         self.home.draw_nav(surface)
@@ -367,6 +476,12 @@ def make_app(cfg=None, size=None, fullscreen=None, **shell_kw):
     sh = Shell(cfg, **shell_kw)
     a.add("shell", sh)
     a.switch("shell")
+    if os.environ.get("SDL_VIDEODRIVER") == "x11" and not os.environ.get("ODE_GUI_NO_X11"):
+        x = X11.open()
+        if x is not None:
+            sh.tasks.attach_x(x, None)      # its own window is looked up by process id when needed
+            if os.environ.get("ODE_GUI_SESSION"):
+                x.arrow_on_root()
     return a, sh
 
 
@@ -377,6 +492,9 @@ def _size(s):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "session":
+        from .session import run
+        return run(argv[1:])
     if argv and argv[0] == "notify":
         p = argparse.ArgumentParser(prog="ode-gui notify", description="Post a notification to a running shell.")
         p.add_argument("title")

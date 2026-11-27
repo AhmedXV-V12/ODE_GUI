@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.2.0 - 2026-11-27
+
+The shell becomes the screen of a system (IFelxmOS 1.0).
+
+Changed
+- No app drawer: every installed app is on the desktop (the home screen),
+  in a grid under the clock, folders first; apps inside a folder are not
+  shown twice. The list is read again when the app folders change
+  (`.desktop` folders, `/dex/db`, `/var/lib/xv4/packages`, the JSON
+  lists), so new apps appear and removed ones go without a restart.
+- F2 / Super now show the desktop.
+
+Added
+- Uninstall from the desktop, the dock or a folder (right-click, then a
+  question). It really removes the app from the system: xv4 3.x packages
+  the way `xv4 remove` does (link, install folder, record), xv4 2.x
+  packages (their files and record), and apps that came with the system
+  image through a record `/dex/db/<name>/manifest.json` with
+  `"kind": "system"` and the list of its files. Paths are checked first:
+  system folders (`/usr/lib`, `/etc`, ...) are never removed, links are
+  never followed. Apps without a record are not offered for removal.
+- `ode-gui session`: the shell as the system's screen. Starts the X
+  server on its own console with a fresh access cookie, runs the shell
+  full screen, and stops the server when the shell ends.
+- Programs' windows without a window manager (X11): a program's window is
+  put between the status bar and the navigation bar, brought to the front
+  when it opens or is chosen in recents; Home, Back, recents, the panel
+  and Settings bring the shell back, and closing a card asks the window to
+  close (then stops the program after 4 s).
+- A shell running as root starts apps as the person's account (the first
+  ordinary account, or `ODE_GUI_USER`), never as root, with its own
+  runtime folder, a copy of the X cookie and a log of what it prints.
+- Wi-Fi in Settings through iwd (`iwctl`): state and address, Scan, the
+  networks around; click one to join (asks the password) or to leave.
+  Every command is an argument list, never a shell line.
+- Tests: 86 (desktop, uninstall and its safety checks, Wi-Fi parsing,
+  the X cookie, program windows with a stand-in X, the account).
+
 ## 0.1.0 - 2026-11-27
 
 First version.

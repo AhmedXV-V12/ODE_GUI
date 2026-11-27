@@ -43,6 +43,13 @@ def home_dir(tmp_path, monkeypatch):
     return d
 
 
+@pytest.fixture(autouse=True)
+def apps_run_as_me(monkeypatch):
+    """Tests run test programs as whoever runs the tests (also as root in WSL)."""
+    from ode_gui import apps
+    monkeypatch.setattr(apps, "RUN_AS_SESSION_USER", False)
+
+
 @pytest.fixture
 def no_system_apps(monkeypatch):
     monkeypatch.setattr(AppRegistry, "system_reader", staticmethod(lambda: []))

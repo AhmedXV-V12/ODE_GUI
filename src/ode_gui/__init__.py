@@ -2,7 +2,7 @@
 import os
 import sys
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 ODE_TAG = "v2.0.0"          # the ODE release vendor/ODE.py was taken from
 
 # ODE.py lives in vendor/ (copied from the ODE repository, never edited

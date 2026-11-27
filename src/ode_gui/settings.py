@@ -1,14 +1,15 @@
-"""Settings: wallpaper, theme (dark / light / a JSON file), font size,
-apps full screen, a few home screen options, and About. Every change
+"""Settings: Wi-Fi, wallpaper, theme (dark / light / a JSON file), font
+size, apps full screen, a few home screen options, and About. Every change
 is applied at once and saved to <config>/settings.json."""
 import os
+import time
 
 import pygame
 
-from ODE import (ODE, button, column, file_picker, label, radio_group, row, scroll_panel, slider,
-                 spacer, toast, toggle, widget)
+from ODE import (ODE, button, column, confirm, dialog, file_picker, label, radio_group, row, scroll_panel,
+                 slider, spacer, text_field, toast, toggle, widget)
 
-from . import ODE_TAG, __version__, ui
+from . import ODE_TAG, __version__, network, ui
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 THEMES = {"dark": os.path.join(HERE, "themes", "ifelx-dark.json"),
@@ -113,6 +114,129 @@ class wallpaper_picker(widget):
                 pygame.draw.rect(surface, t["border"], r, 1, border_radius=4)
 
 
+class _password_dialog(dialog):
+    """Asks for a Wi-Fi password; Enter in the field presses Connect."""
+
+    def on_event(self, event):
+        r = super().on_event(event)
+        if r == "submit":
+            self.close(self.buttons[0].text)
+        return r
+
+
+def ask_password(name, on_ok):
+    tf = text_field("Password", masked=True, max_len=63)
+    d = _password_dialog("Join %s" % name, "", ("Connect", "Cancel"), content=tf, width=460,
+                         on_result=lambda b: on_ok(tf.value) if b == "Connect" and tf.value else None)
+    d.open()
+    ODE().focus.set(tf)
+    d.field = tf
+    return d
+
+
+class WifiSection:
+    """The Wi-Fi part of Settings: the state, Scan, and the networks
+    around as buttons (click to join, or to leave the one you are on).
+    iwctl runs in the background (shell.run_job), never in the drawing loop."""
+
+    def __init__(self, shell, dev):
+        self.shell = shell
+        self.dev = dev
+        t = ui.th()
+        self.state = label("Looking for networks…", size=18)
+        self.ip = label("", size=16, color=t["text_muted"])
+        self.list = column([], spacing=6)
+        self.nets = []
+        self.busy = False
+
+    def widgets(self):
+        return [self.state, self.ip,
+                row([button("Scan", on_click=lambda: self.refresh(True)), spacer()], spacing=10),
+                self.list]
+
+    def relayout(self):
+        t = self.shell.tasks.find("settings")
+        if t is not None and t.window is not None:
+            t.window.layout()
+
+    def refresh(self, scan=True):
+        if self.busy:
+            return
+        self.busy = True
+        if scan:
+            self.state.text = "Scanning…"
+        dev = self.dev
+
+        def work():
+            if scan:
+                network.scan(dev)
+                time.sleep(3)
+            return network.status(dev), network.networks(dev), network.addresses()
+        self.shell.run_job(work, self.show)
+
+    def show(self, result):
+        self.busy = False
+        if isinstance(result, Exception):
+            self.state.text = "Wi-Fi: %s" % result
+            return
+        st, nets, addrs = result
+        self.nets = nets
+        if st.get("network"):
+            self.state.text = "Connected to %s" % st["network"]
+        else:
+            self.state.text = "Not connected" + (" (%s)" % st["state"] if st.get("state") else "")
+        mine = addrs.get(self.dev)
+        self.ip.text = ("Address: %s" % ", ".join(mine)) if mine else ""
+        self.list.clear()
+        for n in nets:
+            lock = "open" if n["security"] == "open" else "secured"
+            text = "%s   ·   %s   ·   signal %d/4" % (n["name"], lock, n["signal"])
+            if n["connected"]:
+                text = "Connected:  " + text
+            self.list.add(button(text, on_click=(lambda n=n: self.choose(n))))
+        if not nets:
+            self.list.add(label("No networks found. Press Scan to look again.", size=16,
+                                color=ui.th()["text_muted"]))
+        self.relayout()
+
+    def choose(self, n):
+        if n["connected"]:
+            return confirm("Disconnect?", "Leave the network %s." % n["name"],
+                           on_result=lambda ok: ok and self.run(lambda: network.disconnect(self.dev)),
+                           yes="Disconnect", no="Cancel")
+        if n["security"] == "open":
+            return self.join(n["name"], None)
+        return ask_password(n["name"], lambda pw: self.join(n["name"], pw))
+
+    def join(self, name, password):
+        self.state.text = "Connecting to %s…" % name
+        return self.run(lambda: network.connect(self.dev, name, password))
+
+    def run(self, fn):
+        def done(r):
+            if isinstance(r, Exception):
+                toast(str(r), "danger")
+            elif r[1]:
+                toast(r[1], "success" if r[0] else "danger")
+            self.busy = False
+            self.refresh(False)
+        self.busy = True
+        self.shell.run_job(fn, done)
+        return True
+
+
+def wifi_widgets(shell, note):
+    """The Wi-Fi section's widgets, and the WifiSection (None without Wi-Fi)."""
+    if not network.iwctl():
+        return [note("Wi-Fi needs iwd (iwctl), which is not on this system.")], None
+    devs = network.wifi_devices()
+    if not devs:
+        return [note("No Wi-Fi device was found.")], None
+    sec = WifiSection(shell, devs[0])
+    sec.refresh(True)
+    return sec.widgets(), sec
+
+
 def settings_app(shell):
     cfg = shell.cfg
     t = ui.th()
@@ -202,7 +326,9 @@ def settings_app(shell):
     def note(s):
         return label(s, size=16, color=t["text_muted"], wrap=True)
 
-    body = column([
+    wifi, wifi_sec = wifi_widgets(shell, note)
+    body = column([head("Wi-Fi")] + wifi + [
+        spacer(size=6, weight=0),
         head("Wallpaper"),
         walls,
         row([button("Choose a picture…", on_click=pick_picture), spacer()], spacing=10),
@@ -230,5 +356,5 @@ def settings_app(shell):
     ], spacing=10, padding=4)
     panel = scroll_panel(body, weight=1)
     panel.controls = {"wallpaper": walls, "theme": theme_pick, "font": font, "apps_fullscreen": apps_full,
-                      "usage": usage, "clock24": clock24}
+                      "usage": usage, "clock24": clock24, "wifi": wifi_sec}
     return panel

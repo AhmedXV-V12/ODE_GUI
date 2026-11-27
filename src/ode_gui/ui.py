@@ -350,7 +350,7 @@ def wall_colors(name=None):
 
 # ---------------------------------------------------------------- layers
 class Layer:
-    """A screen part that slides over the home screen (drawer, panel,
+    """A screen part that slides over the home screen (panel,
     recents, folder). k goes 0 (hidden) .. 1 (open); its target says the
     state at once, the value is what is drawn."""
 
@@ -432,7 +432,7 @@ class Drag:
 
 
 class AppGrid:
-    """A scrolling grid of app tiles (drawer, folders). Not an ODE widget:
+    """A scrolling grid of app tiles (desktop, folders). Not an ODE widget:
     the screens that own it pass it events and positions."""
 
     def __init__(self, max_cols=8):
@@ -492,12 +492,16 @@ class AppGrid:
         return -1
 
     # -- drawing -----------------------------------------------------------
-    def draw(self, surface, dy=0, empty_text="No apps"):
+    def draw_icon(self, surface, item, rect, hover):
+        draw_app_icon(surface, item, rect)
+
+    def draw(self, surface, dy=0, empty_text="No apps", name_color=None, on_picture=False):
         t = th()
         clip = self.rect.move(0, dy)
         old = surface.get_clip()
         surface.set_clip(clip.clip(old) if old else clip)
-        if not self.apps:
+        color = name_color or t["text"]
+        if not self.apps and empty_text:
             text(surface, empty_text, t["font_size"], t["text_muted"], (clip.centerx, clip.y + px(40)), "midtop")
         fs = t["small_font_size"]
         for i, app in enumerate(self.apps):
@@ -506,12 +510,15 @@ class AppGrid:
                 continue
             ir = self.icon_rect(i, shown=True).move(0, dy)
             if i == self.hover:
-                box(surface, t["text"], tr.inflate(-px(6), -px(2)), px(18), alpha=18)
+                box(surface, color, tr.inflate(-px(6), -px(2)), px(18), alpha=18 if not on_picture else 34)
             if i == self.pressed:
                 ir = ir.inflate(-4, -4)
-            draw_app_icon(surface, app, ir)
+            self.draw_icon(surface, app, ir, i == self.hover)
             name = ellipsize(app.name, fs, tr.w - px(10))
-            text(surface, name, fs, t["text"], (tr.centerx, ir.bottom + px(8)), "midtop")
+            if on_picture:
+                text_on_picture(surface, name, fs, color, (tr.centerx, ir.bottom + px(8)), "midtop")
+            else:
+                text(surface, name, fs, color, (tr.centerx, ir.bottom + px(8)), "midtop")
         surface.set_clip(old)
         # scroll bar
         total = self.content_h()

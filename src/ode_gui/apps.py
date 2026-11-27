@@ -98,7 +98,7 @@ def builtin_apps():
     return [
         AppEntry("settings", "Settings", builtin="settings", icon="settings", color=(72, 76, 88),
                  source="builtin",
-                 keywords=("theme", "font", "display", "fullscreen", "wallpaper", "about", "version")),
+                 keywords=("theme", "font", "wallpaper", "about", "version")),
     ]
 
 

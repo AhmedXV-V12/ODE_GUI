@@ -23,7 +23,7 @@ from .home import FolderLayer, Home
 from .notifications import NotificationCenter, post
 from .panel import PanelLayer
 from .power import PowerLayer
-from .settings import apply_display, apply_theme
+from .settings import apply_theme
 from .sysinfo import SysInfo
 from .windows import RecentsLayer, TaskManager
 
@@ -216,8 +216,6 @@ class Shell(scene):
                 w.layout()
             for l in self.layers():
                 l.layout(self.rect)
-        elif key == "fullscreen":
-            apply_display(self.cfg)
         elif key == "apps_fullscreen" and self.cfg.get("apps_fullscreen"):
             for w in self.tasks.windows():
                 w.maximise()
@@ -362,7 +360,8 @@ def make_app(cfg=None, size=None, fullscreen=None, **shell_kw):
     """Build the app and the shell (tests use this too)."""
     cfg = cfg if cfg is not None else Config.load()
     apply_theme(cfg)
-    fs = cfg.get("fullscreen") if fullscreen is None else fullscreen
+    # the shell is the system's screen on Linux; a window for review on Windows
+    fs = (not sys.platform.startswith("win")) if fullscreen is None else fullscreen
     size = tuple(size or cfg.get("window_size") or (1280, 800))
     a = ShellApp("ODE_GUI", size=size, fullscreen=bool(fs), resizable=True, icon=ui.LOGO)
     sh = Shell(cfg, **shell_kw)

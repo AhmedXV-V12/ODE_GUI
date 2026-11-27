@@ -534,14 +534,35 @@ def test_custom_json_theme_and_fallback(rig_factory, tmp_path):
     assert M.ODE().theme["bg"] == dark_bg()
 
 
-def test_settings_display_mode_is_saved(rig, monkeypatch):
-    sh = rig.shell
-    calls = []
-    monkeypatch.setattr(M.ODE(), "configure", lambda **kw: calls.append(kw))
-    t = sh.open_settings()
-    t.window.content.controls["display"].select(1)
-    assert Config.load(sh.cfg.dir)["fullscreen"] is True
-    assert calls and calls[-1].get("fullscreen") is True
+def test_settings_has_no_window_or_fullscreen_choice(rig):
+    t = rig.shell.open_settings()
+    c = t.window.content.controls
+    assert "display" not in c and "fullscreen" not in Config.load(rig.shell.cfg.dir)
+    assert all("Fullscreen" not in o for g in t.window.content.walk() if isinstance(g, M.radio_group) for o in g.options)
+
+
+def test_shell_fills_the_screen_on_linux(monkeypatch):
+    import ode_gui.shell as shell_mod
+    seen = {}
+
+    class FakeApp:
+        def __init__(self, title, size, fullscreen, **kw):
+            seen["fullscreen"] = fullscreen
+
+        def add(self, *a):
+            pass
+
+        def switch(self, *a):
+            pass
+
+    monkeypatch.setattr(shell_mod, "ShellApp", FakeApp)
+    monkeypatch.setattr(shell_mod, "Shell", lambda cfg, **kw: None)
+    monkeypatch.setattr(shell_mod.sys, "platform", "linux")
+    shell_mod.make_app(Config({}, "unused"))
+    assert seen["fullscreen"] is True
+    monkeypatch.setattr(shell_mod.sys, "platform", "win32")
+    shell_mod.make_app(Config({}, "unused"))
+    assert seen["fullscreen"] is False
 
 
 # ---------------------------------------------------------------- notifications

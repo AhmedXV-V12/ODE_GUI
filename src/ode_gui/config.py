@@ -21,7 +21,8 @@ DEFAULTS = {
     "version": 1,
     "theme": "dark",            # "dark", "light" or a path to a JSON theme
     "font_size": 22,
-    "fullscreen": False,        # the shell itself: a window or the whole screen
+    # The shell fills the screen on Linux; on Windows (review only) it is a
+    # window of this size. run.py --window / --fullscreen override both.
     "window_size": [1280, 800],
     "apps_fullscreen": False,   # open apps full screen (always done on small screens)
     "usage_widget": False,      # CPU / RAM / battery card on the home screen

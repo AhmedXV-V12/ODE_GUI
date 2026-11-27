@@ -49,6 +49,16 @@ def text(surface, s, size, color, pos, anchor="topleft", bold=False):
     return r
 
 
+def text_on_picture(surface, s, size, color, pos, anchor="topleft", bold=False):
+    """Text with a soft shadow under it, readable on any wallpaper."""
+    shade = (0, 0, 0) if sum(color[:3]) > 380 else (255, 255, 255)
+    surf = ODE().render_text(s, max(8, int(size)), shade, bold=bold)
+    surf.set_alpha(110)
+    r = surf.get_rect(**{anchor: pos})
+    surface.blit(surf, r.move(1, 2))
+    return text(surface, s, size, color, pos, anchor, bold)
+
+
 def text_w(s, size, bold=False):
     return ODE().text_size(s, max(8, int(size)), bold)[0]
 
@@ -110,7 +120,9 @@ def image(path, size, color=None):
     except (pygame.error, FileNotFoundError, OSError):
         _cache[key] = None
         return None
-    img = pygame.transform.smoothscale(img, (max(1, size[0]), max(1, size[1])))
+    iw, ih = img.get_size()
+    kk = min(size[0] / float(max(1, iw)), size[1] / float(max(1, ih)))
+    img = pygame.transform.smoothscale(img, (max(1, int(iw * kk)), max(1, int(ih * kk))))
     if color is not None:
         img = img.copy()
         img.fill((*color[:3], 255), special_flags=pygame.BLEND_RGBA_MULT)
@@ -132,60 +144,132 @@ def draw_app_icon(surface, app, rect, hover=0.0):
     """The rounded tile of an app: its colour, then a PNG, an ODE icon or
     the first letter of its name."""
     rect = pygame.Rect(rect)
+    ic = app.icon
+    # an app's own picture is drawn as it is, with no tile behind it
+    if ic and ic not in icons.NAMES and os.path.isfile(str(ic)):
+        img = image(ic, rect.size)
+        if img is not None:
+            if hover:
+                box(surface, (255, 255, 255), rect.inflate(8, 8), int(rect.w * 0.3), alpha=int(40 * hover))
+            surface.blit(img, img.get_rect(center=rect.center))
+            return
     col = app_color(app)
     if hover:
         col = mix(col, (255, 255, 255), 0.12 * hover)
     rad = int(rect.w * 0.3)
     pygame.draw.rect(surface, col, rect, border_radius=rad)
     fg = on_color(col)
-    ic = app.icon
     if ic and ic in icons.NAMES:
         inner = rect.inflate(-int(rect.w * 0.44), -int(rect.h * 0.44))
         icons.draw(surface, ic, inner, fg, width=max(2, rect.w // 26))
         return
-    if ic and os.path.isfile(str(ic)):
-        img = image(ic, (int(rect.w * 0.7), int(rect.h * 0.7)))
-        if img is not None:
-            surface.blit(img, img.get_rect(center=rect.center))
-            return
     letter = (app.name.strip()[:1] or "?").upper()
     text(surface, letter, rect.h * 0.46, fg, rect.center, "center", bold=True)
 
 
 # ---------------------------------------------------------------- wallpaper
+BACKGROUNDS = os.path.join(HERE, "backgrounds")          # IFelxOS's own wallpapers
+SYSTEM_BACKGROUNDS = "/dex/IFelxUi/backgrounds"          # the ones IFelxUi installs
+DEFAULT_WALLPAPER = "background.png"
 _wall = {}
+_wall_lum = {}
 
 
-def wallpaper(size):
-    """The home background: the theme colour with a soft IFelx-blue glow."""
-    t = th()
-    key = (tuple(size), t["bg"], t["accent"])
+def wallpaper_choices():
+    """[(name, path)]: the IFelxOS wallpapers, the default one first."""
+    out, seen = [], set()
+    for folder in (BACKGROUNDS, SYSTEM_BACKGROUNDS):
+        try:
+            names = sorted(n for n in os.listdir(folder) if n.lower().endswith((".png", ".jpg", ".jpeg")))
+        except OSError:
+            continue
+        for n in names:
+            if n not in seen:
+                seen.add(n)
+                out.append((n, os.path.join(folder, n)))
+    out.sort(key=lambda x: (x[0] != DEFAULT_WALLPAPER, x[0]))
+    return out
+
+
+def wallpaper_path(name):
+    """The file for a wallpaper setting: a path, or a name of an IFelxOS one."""
+    name = name or DEFAULT_WALLPAPER
+    if os.path.isabs(name) and os.path.isfile(name):
+        return name
+    for folder in (BACKGROUNDS, SYSTEM_BACKGROUNDS):
+        p = os.path.join(folder, os.path.basename(name))
+        if os.path.isfile(p):
+            return p
+    return os.path.join(BACKGROUNDS, DEFAULT_WALLPAPER)
+
+
+def _load_picture(path):
+    try:
+        img = pygame.image.load(path)
+        return img.convert() if pygame.display.get_surface() else img
+    except (pygame.error, FileNotFoundError, OSError):
+        return None
+
+
+def wallpaper(size, name=None):
+    """The wallpaper scaled to cover the screen (cropped, never stretched)."""
+    path = wallpaper_path(name)
+    key = (path, tuple(size))
     if key in _wall:
         return _wall[key]
     w, h = size
-    bg, acc = t["bg"], t["accent"]
-    light = sum(bg) > 380
     surf = pygame.Surface((w, h))
-    surf.fill(bg)
-    # vertical gradient: a little accent at the top
-    top = mix(bg, acc, 0.10 if light else 0.22)
-    steps = max(1, h // 4)
-    for i in range(steps):
-        y = i * 4
-        f = min(1.0, y / max(1, h * 0.75))
-        pygame.draw.rect(surf, mix(top, bg, f), (0, y, w, 4))
-    # a large soft circle of light in the upper right
-    glow = pygame.Surface((w, h), pygame.SRCALPHA)
-    r0 = int(max(w, h) * 0.55)
-    cx, cy = int(w * 0.82), int(h * 0.12)
-    for i in range(24, 0, -1):
-        rr = int(r0 * i / 24)
-        a = int((18 if light else 26) * (1 - i / 24.0) + 2)
-        pygame.draw.circle(glow, (*acc, a), (cx, cy), rr)
-    surf.blit(glow, (0, 0))
+    surf.fill(th()["bg"])
+    img = _load_picture(path)
+    if img is not None:
+        iw, ih = img.get_size()
+        kk = max(w / float(iw), h / float(ih))
+        sw, sh = max(1, int(round(iw * kk))), max(1, int(round(ih * kk)))
+        big = pygame.transform.smoothscale(img, (sw, sh))
+        surf.blit(big, ((w - sw) // 2, (h - sh) // 2))
     _wall.clear()
     _wall[key] = surf
     return surf
+
+
+def thumbnail(path, size):
+    key = ("thumb", path, tuple(size))
+    if key not in _cache:
+        img = _load_picture(path)
+        if img is None:
+            _cache[key] = None
+        else:
+            iw, ih = img.get_size()
+            kk = max(size[0] / float(iw), size[1] / float(ih))
+            big = pygame.transform.smoothscale(img, (max(1, int(iw * kk)), max(1, int(ih * kk))))
+            r = pygame.Rect(0, 0, *size)
+            r.center = big.get_rect().center
+            _cache[key] = big.subsurface(r.clip(big.get_rect())).copy()
+    return _cache[key]
+
+
+def wall_is_dark(name=None):
+    """Whether the wallpaper is dark, so the home screen writes on it in
+    white (or in black on a light picture), whatever the theme."""
+    path = wallpaper_path(name)
+    if path not in _wall_lum:
+        img = _load_picture(path)
+        if img is None:
+            c = th()["bg"]
+            lum = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+        else:
+            small = pygame.transform.smoothscale(img, (16, 9))
+            px_ = [small.get_at((x, y)) for x in range(16) for y in range(9)]
+            lum = sum(0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2] for p in px_) / len(px_)
+        _wall_lum[path] = lum
+    return _wall_lum[path] < 150
+
+
+def wall_colors(name=None):
+    """(text, muted text) for drawing straight on the wallpaper."""
+    if wall_is_dark(name):
+        return (255, 255, 255), (196, 198, 206)
+    return (17, 17, 17), (70, 72, 80)
 
 
 # ---------------------------------------------------------------- layers

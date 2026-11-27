@@ -62,6 +62,10 @@ class Home:
     def layout(self, rect):
         self.rect = pygame.Rect(rect)
 
+    def on_wall(self):
+        """(text, muted) colours for drawing straight on the wallpaper."""
+        return ui.wall_colors(self.cfg.get("wallpaper"))
+
     # -- geometry --------------------------------------------------------------
     def clock_size(self):
         return int(max(54, min(128, self.rect.h * 0.12)) * min(1.25, max(0.85, ui.k())))
@@ -72,28 +76,40 @@ class Home:
     def date_y(self):
         return self.clock_pos()[1] + int(self.clock_size() * 1.02) + ui.px(12)
 
+    # The wallpapers carry the IFelx mark in the middle, so the home items
+    # sit low, above the dock (bottom up: dock, folders, usage widget).
+    def folder_size(self):
+        icon = ui.px(64)
+        return max(ui.px(112), icon + ui.px(30)), icon + ui.px(44)
+
+    def folder_cols(self):
+        n = len(self.cfg.get("folders", []))
+        return max(1, min(n or 1, (self.rect.w - 40) // self.folder_size()[0]))
+
+    def folders_top(self):
+        n = len(self.cfg.get("folders", []))
+        rows = (n + self.folder_cols() - 1) // self.folder_cols()
+        return self.dock_rect().y - ui.px(40) - rows * self.folder_size()[1]
+
     def usage_rect(self):
         if not self.cfg.get("usage_widget"):
             return None
         w = min(ui.px(600), self.rect.w - 40)
-        r = pygame.Rect(0, self.date_y() + ui.px(48), w, ui.px(100))
-        r.centerx = self.rect.centerx
+        r = pygame.Rect(0, 0, w, ui.px(100))
+        r.midbottom = (self.rect.centerx, self.folders_top() - ui.px(18))
+        r.y = max(r.y, self.date_y() + ui.px(40))
         return r
-
-    def folders_top(self):
-        u = self.usage_rect()
-        return (u.bottom if u else self.date_y() + ui.px(30)) + ui.px(40)
 
     def folder_rects(self):
         folders = self.cfg.get("folders", [])
-        icon = ui.px(64)
-        tw, th_ = max(ui.px(112), icon + ui.px(30)), icon + ui.px(44)
-        cols = max(1, min(len(folders) or 1, (self.rect.w - 40) // tw))
+        tw, th_ = self.folder_size()
+        cols = self.folder_cols()
+        top = self.folders_top()
         out = []
         for i in range(len(folders)):
             n_row = min(cols, len(folders) - (i // cols) * cols)
             x0 = self.rect.centerx - (n_row * tw) // 2
-            out.append(pygame.Rect(x0 + (i % cols) * tw, self.folders_top() + (i // cols) * th_, tw, th_))
+            out.append(pygame.Rect(x0 + (i % cols) * tw, top + (i // cols) * th_, tw, th_))
         return out
 
     def folder_icon_rect(self, i):
@@ -280,9 +296,10 @@ class Home:
     def draw(self, surface):
         t = ui.th()
         cx, cy = self.clock_pos()
-        ui.text(surface, clock_text(self.cfg.get("clock_24h", True)), self.clock_size(), t["text"],
-                (cx, cy), "midtop", bold=True)
-        ui.text(surface, date_text(), t["font_size"] + 2, t["text_muted"], (cx, self.date_y()), "midtop")
+        fg, muted = self.on_wall()
+        ui.text_on_picture(surface, clock_text(self.cfg.get("clock_24h", True)), self.clock_size(), fg,
+                           (cx, cy), "midtop", bold=True)
+        ui.text_on_picture(surface, date_text(), t["font_size"] + 2, muted, (cx, self.date_y()), "midtop")
         u = self.usage_rect()
         if u is not None:
             self.draw_usage(surface, u)
@@ -317,13 +334,14 @@ class Home:
 
     def draw_folders(self, surface):
         t = ui.th()
+        fg, _muted = self.on_wall()
         folders = self.cfg.get("folders", [])
         for i, tr in enumerate(self.folder_rects()):
             ir = self.folder_icon_rect(i)
             hov = self.hover == ("folder", i)
             if self.pressed == ("folder", i):
                 ir = ir.inflate(-4, -4)
-            ui.box(surface, t["text"] if not hov else t["accent"], ir, int(ir.w * 0.3),
+            ui.box(surface, fg if not hov else t["accent"], ir, int(ir.w * 0.3),
                    alpha=34 if not hov else 120)
             pygame.draw.rect(surface, t["border"], ir, 1, border_radius=int(ir.w * 0.3))
             apps = [self.shell.registry.get(a) for a in folders[i].get("apps", [])]
@@ -334,14 +352,14 @@ class Home:
                                  ir.y + ui.px(5) + (j // 2) * (m + ui.px(4)), m, m)
                 ui.draw_app_icon(surface, a, mr)
             name = ui.ellipsize(folders[i].get("name", "Folder"), t["small_font_size"], tr.w - ui.px(8))
-            ui.text(surface, name, t["small_font_size"], t["text"], (tr.centerx, ir.bottom + ui.px(8)), "midtop")
+            ui.text_on_picture(surface, name, t["small_font_size"], fg, (tr.centerx, ir.bottom + ui.px(8)), "midtop")
 
     def draw_dock(self, surface):
         t = ui.th()
         d = self.dock_rect()
         # the hint that the drawer is one swipe away
         cx, cy, s = d.centerx, d.y - ui.px(14), ui.px(7)
-        pygame.draw.lines(surface, t["text_muted"], False,
+        pygame.draw.lines(surface, self.on_wall()[1], False,
                           [(cx - s * 1.6, cy + s * 0.5), (cx, cy - s * 0.5), (cx + s * 1.6, cy + s * 0.5)], 2)
         ui.box(surface, t["surface"], d, d.h // 2 if d.h < ui.px(100) else ui.px(32), alpha=200)
         pygame.draw.rect(surface, t["border"], d, 1, border_radius=d.h // 2)
@@ -350,23 +368,24 @@ class Home:
                 r = r.inflate(-4, -4)
             ui.draw_app_icon(surface, a, r, hover=1.0 if self.hover == ("dock", a.id) else 0.0)
             if self.shell.tasks.find(a.id) is not None:
-                pygame.draw.circle(surface, t["text"], (r.centerx, r.bottom + ui.px(7)), 3)
+                pygame.draw.circle(surface, self.on_wall()[0], (r.centerx, r.bottom + ui.px(7)), 3)
 
     def draw_status(self, surface, alpha=255):
         t = ui.th()
+        fg, muted = self.on_wall()
         r = self.status_rect()
-        ui.box(surface, t["bg"], r, 0, alpha=90)
+        ui.box(surface, (0, 0, 0) if ui.wall_is_dark(self.cfg.get("wallpaper")) else (255, 255, 255), r, 0, alpha=70)
         fs = t["small_font_size"]
         x = ui.px(18)
-        tr = ui.text(surface, clock_text(self.cfg.get("clock_24h", True)), fs, t["text"],
+        tr = ui.text(surface, clock_text(self.cfg.get("clock_24h", True)), fs, fg,
                      (x, r.centery), "midleft", bold=True)
         n = len(self.shell.notes)
         if n:
             dot = (tr.right + ui.px(16), r.centery)
             pygame.draw.circle(surface, t["accent"] if sum(t["bg"]) > 380 else t["info"], dot, ui.px(5))
-            ui.text(surface, str(n), fs - 2, t["text_muted"], (dot[0] + ui.px(10), r.centery), "midleft")
+            ui.text(surface, str(n), fs - 2, muted, (dot[0] + ui.px(10), r.centery), "midleft")
         right = r.right - ui.px(18)
-        mark = ui.logo(ui.px(18))
+        mark = ui.logo(ui.px(18), fg)
         if mark is not None:
             surface.blit(mark, mark.get_rect(midright=(right, r.centery)))
             right -= ui.px(30)
@@ -375,20 +394,20 @@ class Home:
             pct, charging = bat
             body = pygame.Rect(0, 0, ui.px(26), ui.px(13))
             body.midright = (right - 3, r.centery)
-            pygame.draw.rect(surface, t["text"], body, 2, border_radius=3)
-            pygame.draw.rect(surface, t["text"], (body.right, body.centery - 3, 3, 6))
+            pygame.draw.rect(surface, fg, body, 2, border_radius=3)
+            pygame.draw.rect(surface, fg, (body.right, body.centery - 3, 3, 6))
             inner = body.inflate(-6, -6)
             inner.w = max(2, int(inner.w * pct / 100.0))
-            pygame.draw.rect(surface, t["danger"] if pct <= 15 else t["text"], inner)
+            pygame.draw.rect(surface, t["danger"] if pct <= 15 else fg, inner)
             label = ("%d%%" % pct) + (" +" if charging else "")
-            ui.text(surface, label, fs - 2, t["text"], (body.x - ui.px(8), r.centery), "midright")
+            ui.text(surface, label, fs - 2, fg, (body.x - ui.px(8), r.centery), "midright")
 
     def draw_nav(self, surface):
-        t = ui.th()
         n = self.nav_rect()
-        ui.box(surface, t["bg"], n, 0, alpha=120)
+        fg, muted = self.on_wall()
+        ui.box(surface, (0, 0, 0) if ui.wall_is_dark(self.cfg.get("wallpaper")) else (255, 255, 255), n, 0, alpha=90)
         for name, r in self.nav_buttons():
-            col = t["text"] if self.nav_hover == name else t["text_muted"]
+            col = fg if self.nav_hover == name else muted
             c = r.center
             s = ui.px(9)
             if name == "back":

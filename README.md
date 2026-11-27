@@ -18,7 +18,8 @@ a light system image).
 | --- | --- |
 | Home screen | IFelxOS wallpaper, clock and date, folders, a dock of pinned apps. Optional CPU / RAM / battery widget (off by default) |
 | App drawer | Swipe up (or wheel, Up key, F2, Super key, or just start typing). The apps installed in the system (`.desktop` files and xv4 packages) in a scrolling grid, with search. Apps installed later show up the next time it opens |
-| Top panel | Pull down from the top (or click the status bar, F4). Quick settings, notifications with "Clear all"; pull down again for the full list. Power off and Restart, each with a confirm dialog |
+| Top panel | Pull down from the top (or click the status bar, F4). Quick settings (Settings, dark theme, usage widget), notifications with "Clear all"; pull down again for the full list. The power button opens the power sheet |
+| Power sheet | Power off, Restart, Sleep and Log out as big round buttons. Power off, Restart and Log out ask first |
 | Apps | Installed apps run as their own program and are listed in recents. The shell's own Settings opens as a window over the home screen (minimise, maximise, close; full screen on small screens) |
 | Recents | Swipe up from the bottom bar (or F3): the open apps as cards. Click one to go back, drag one up to close it, or "Clear all" |
 | Settings | Wallpaper (the IFelxOS wallpapers or any picture), theme (dark, light or your own JSON file), text size, window or fullscreen, apps full screen, usage widget, 24-hour clock, About. Saved to a JSON file |
@@ -30,6 +31,7 @@ pictures below were taken with the apps of an IFelxOS2.5 root filesystem
 | | |
 | --- | --- |
 | ![App drawer](docs/screenshots/drawer.png) | ![Top panel](docs/screenshots/panel.png) |
+| ![Power sheet](docs/screenshots/power-sheet.png) | ![Asks before powering off](docs/screenshots/power-confirm.png) |
 | ![Settings](docs/screenshots/settings.png) | ![Recents](docs/screenshots/recents.png) |
 | ![Another IFelxOS wallpaper](docs/screenshots/home-glow.png) | ![Light theme with the usage widget](docs/screenshots/home-light-usage.png) |
 
@@ -127,15 +129,17 @@ The config folder is `$ODE_GUI_HOME`, else `%APPDATA%\ode_gui` on Windows,
 else `$XDG_CONFIG_HOME/ode_gui` (`~/.config/ode_gui`). It holds
 `settings.json`, the app lists above, `notifications/` and `notes.txt`.
 
-The power commands default to `systemctl poweroff` / `systemctl reboot`
-on Linux and can be changed in `settings.json`:
+The power sheet runs `systemctl poweroff`, `systemctl reboot` and
+`systemctl suspend` on Linux; Log out ends the shell, which ends the
+session. Each can be changed in `settings.json`:
 
 ```json
-"power": {"poweroff": ["systemctl", "poweroff"], "reboot": ["systemctl", "reboot"]}
+"power": {"poweroff": ["systemctl", "poweroff"], "reboot": ["systemctl", "reboot"],
+          "suspend": ["systemctl", "suspend"], "logout": null}
 ```
 
-On Windows the shell never turns the computer off: Power off closes the
-shell and Restart restarts the shell.
+On Windows the shell never touches the computer: Power off and Log out
+close the shell, Restart restarts the shell, Sleep does nothing.
 
 ## Tests
 

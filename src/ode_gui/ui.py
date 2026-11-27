@@ -167,6 +167,82 @@ def draw_app_icon(surface, app, rect, hover=0.0):
     text(surface, letter, rect.h * 0.46, fg, rect.center, "center", bold=True)
 
 
+# ---------------------------------------------------------------- symbols
+# Icons ODE does not have, drawn 4x bigger and scaled down so the edges are
+# smooth and the line ends are round.
+SYMBOLS = ("power", "restart", "sleep", "logout", "contrast", "chart")
+_sym = {}
+
+
+def symbol(surface, name, rect, color, width=2.0):
+    import math
+    rect = pygame.Rect(rect)
+    s = max(8, min(rect.w, rect.h))
+    key = (name, s, tuple(color[:3]), width)
+    img = _sym.get(key)
+    if img is None:
+        k4 = 4
+        n = s * k4
+        surf = pygame.Surface((n, n), pygame.SRCALPHA)
+        c = (*color[:3], 255)
+        w = max(2.0, width * k4)
+        cx = cy = n / 2.0
+        r = n * 0.36
+
+        def dot(p):
+            pygame.draw.circle(surf, c, (int(p[0]), int(p[1])), int(w / 2))
+
+        def seg(p, q):
+            steps = max(2, int(math.hypot(q[0] - p[0], q[1] - p[1]) / (w / 4)))
+            for i in range(steps + 1):
+                t = i / float(steps)
+                dot((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+
+        def arc(a0, a1, rad, x=cx, y=cy):
+            steps = max(8, int(abs(a1 - a0) / 2))
+            for i in range(steps + 1):
+                a = math.radians(a0 + (a1 - a0) * i / float(steps))
+                dot((x + rad * math.cos(a), y - rad * math.sin(a)))
+
+        if name == "power":
+            arc(125, 415, r)                                   # open at the top
+            seg((cx, cy - r * 1.12), (cx, cy - r * 0.2))
+        elif name == "restart":
+            arc(50, 330, r)
+            a = math.radians(50)
+            tip = (cx + r * math.cos(a), cy - r * math.sin(a))
+            d = (math.sin(a), math.cos(a))          # the way the arrow points (clockwise)
+            for turn in (35, -35):
+                t_ = math.radians(turn)
+                back = (-d[0] * math.cos(t_) + d[1] * math.sin(t_), -d[0] * -math.sin(t_) - d[1] * math.cos(t_))
+                seg(tip, (tip[0] + back[0] * r * 0.6, tip[1] + back[1] * r * 0.6))
+        elif name == "sleep":
+            pygame.draw.circle(surf, c, (int(cx), int(cy)), int(r * 1.05))
+            pygame.draw.circle(surf, (0, 0, 0, 0), (int(cx + r * 0.5), int(cy - r * 0.45)), int(r * 0.9))
+        elif name == "logout":
+            x0, x1 = cx - r * 1.0, cx + r * 0.05
+            seg((x1, cy - r * 1.0), (x0, cy - r * 1.0))
+            seg((x0, cy - r * 1.0), (x0, cy + r * 1.0))
+            seg((x0, cy + r * 1.0), (x1, cy + r * 1.0))
+            seg((cx - r * 0.35, cy), (cx + r * 1.1, cy))
+            seg((cx + r * 1.1, cy), (cx + r * 0.65, cy - r * 0.45))
+            seg((cx + r * 1.1, cy), (cx + r * 0.65, cy + r * 0.45))
+        elif name == "contrast":
+            arc(0, 360, r)
+            pts = [(cx, cy - r)] + [(cx - r * math.sin(math.radians(a)), cy - r * math.cos(math.radians(a)))
+                                    for a in range(0, 181, 6)]
+            pygame.draw.polygon(surf, c, pts)
+        elif name == "chart":
+            bw = r * 0.42
+            for i, hh in enumerate((0.9, 1.7, 1.25)):
+                x = cx - r * 0.95 + i * r * 0.72
+                pygame.draw.rect(surf, c, (int(x), int(cy + r - r * hh), int(bw), int(r * hh)),
+                                 border_radius=int(bw / 3))
+        img = pygame.transform.smoothscale(surf, (s, s))
+        _sym[key] = img
+    surface.blit(img, img.get_rect(center=rect.center))
+
+
 # ---------------------------------------------------------------- wallpaper
 BACKGROUNDS = os.path.join(HERE, "backgrounds")          # IFelxOS's own wallpapers
 SYSTEM_BACKGROUNDS = "/dex/IFelxUi/backgrounds"          # the ones IFelxUi installs

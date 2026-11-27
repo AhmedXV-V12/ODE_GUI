@@ -16,9 +16,11 @@ Added
 - Only real apps: `.desktop` files and xv4 packages (3.x `/dex/db`,
   2.x `/var/lib/xv4`), plus a JSON list / folder for other programs;
   Settings is the shell's only own app. The system reader can be swapped.
-- Top panel: pull down from the status bar for quick settings and the
-  latest notifications, again for all of them; "Clear all", dismiss one,
-  Power off and Restart with a confirm dialog.
+- Top panel: pull down from the status bar for quick settings
+  (Settings, dark theme, usage widget) and the latest notifications,
+  again for all of them; "Clear all", dismiss one.
+- Power sheet: Power off, Restart, Sleep and Log out; Power off, Restart
+  and Log out ask first.
 - Notifications from other programs through a folder, and
   `run.py notify`.
 - Apps run as their own process; Settings opens as a window (minimise,
@@ -27,6 +29,6 @@ Added
 - Settings: wallpaper, theme (IFelx dark, IFelx light, a JSON file),
   text size, window or fullscreen, apps full screen, usage widget,
   24-hour clock, About; saved to `settings.json`.
-- Tests (47, no screen needed) on Windows and Linux; screenshots tool;
+- Tests (52, no screen needed) on Windows and Linux; screenshots tool;
   Nuitka single-file Linux build (`tools/build-elf.sh`).
 - ODE v2.0.0 in `vendor/`, unchanged.

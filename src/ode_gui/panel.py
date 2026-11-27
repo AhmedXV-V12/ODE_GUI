@@ -5,9 +5,9 @@ import time
 
 import pygame
 
-from ODE import ODE, confirm, icons
+from ODE import icons
 
-from . import ui
+from . import power, ui
 from .home import clock_text, date_text
 
 
@@ -64,12 +64,11 @@ class PanelLayer(ui.Layer):
     def tiles(self):
         cfg = self.shell.cfg
         return [("settings", "Settings", "settings", False),
-                ("theme", "Dark theme", "dot", cfg.get("theme") != "light"),
-                ("usage", "Usage widget", "info", bool(cfg.get("usage_widget"))),
-                ("fullscreen", "Full screen", "up", bool(cfg.get("fullscreen")))]
+                ("theme", "Dark theme", "contrast", cfg.get("theme") != "light"),
+                ("usage", "Usage widget", "chart", bool(cfg.get("usage_widget")))]
 
     def tile_cols(self):
-        return max(1, min(4, (self.pw() - 2 * self.pad()) // ui.px(160)))
+        return max(1, min(len(self.tiles()), (self.pw() - 2 * self.pad()) // ui.px(160)))
 
     def tile_rects(self):
         cols = self.tile_cols()
@@ -169,21 +168,9 @@ class PanelLayer(ui.Layer):
         elif key == "usage":
             cfg["usage_widget"] = not cfg.get("usage_widget")
             sh.apply_settings("usage_widget")
-        elif key == "fullscreen":
-            cfg["fullscreen"] = not cfg.get("fullscreen")
-            sh.apply_settings("fullscreen")
-
-    def power_menu(self, pos):
-        ODE().overlays.context_menu([("Restart", lambda: self.ask_power("reboot")),
-                                     ("Power off", lambda: self.ask_power("poweroff"))], pos)
 
     def ask_power(self, action):
-        if action == "poweroff":
-            title, text, yes = "Power off?", "The computer turns off. Unsaved work in open apps is lost.", "Power off"
-        else:
-            title, text, yes = "Restart?", "The computer restarts. Unsaved work in open apps is lost.", "Restart"
-        return confirm(title, text, on_result=lambda ok: ok and self.shell.power(action),
-                       yes=yes, no="Cancel", danger=True)
+        return power.ask(self.shell, action)
 
     # -- events --------------------------------------------------------------
     def handle_event(self, e):
@@ -283,8 +270,8 @@ class PanelLayer(ui.Layer):
     def _do(self, hit, pos):
         sh = self.shell
         if hit[0] == "power":
-            gear, power = self.header_buttons()
-            self.power_menu((power.right - ui.px(170), power.bottom + 6))
+            self.close()
+            sh.power_sheet.open()
         elif hit[0] == "gear":
             sh.open_settings()
         elif hit[0] == "tile":
@@ -329,7 +316,7 @@ class PanelLayer(ui.Layer):
             if name == "gear":
                 icons.draw(surface, "settings", r.inflate(-ui.px(22), -ui.px(22)), t["text"])
             else:
-                _power_icon(surface, r.inflate(-ui.px(22), -ui.px(22)), t["danger"] if hov else t["text"])
+                ui.symbol(surface, "power", r.inflate(-ui.px(22), -ui.px(22)), t["text"], width=2.2)
         for (key, label, ic, on), r in self.tile_rects():
             hov = self.hover == ("tile", key)
             bg = t["accent"] if on else (t["surface_hover"] if hov else t["surface_alt"])
@@ -338,7 +325,10 @@ class PanelLayer(ui.Layer):
             if on and hov:
                 ui.box(surface, (255, 255, 255), r, r.h // 2, alpha=24)
             ir = pygame.Rect(r.x + ui.px(16), r.centery - ui.px(11), ui.px(22), ui.px(22))
-            icons.draw(surface, ic, ir, fg)
+            if ic in ui.SYMBOLS:
+                ui.symbol(surface, ic, ir, fg)
+            else:
+                icons.draw(surface, ic, ir, fg)
             ui.text(surface, ui.ellipsize(label, t["small_font_size"], r.w - ui.px(58)), t["small_font_size"], fg,
                     (ir.right + ui.px(10), r.centery), "midleft")
         # notifications
@@ -386,10 +376,3 @@ class PanelLayer(ui.Layer):
         if self.stage < 2 and more > 0:
             ui.text(surface, "%d more – pull down" % more, t["small_font_size"] - 2, t["text_muted"],
                     (pr.centerx, hb.y - ui.px(8)), "midbottom")
-
-
-def _power_icon(surface, rect, color):
-    import math
-    r = pygame.Rect(rect)
-    pygame.draw.arc(surface, color, r.inflate(-2, -2), math.radians(125), math.radians(415), 2)
-    pygame.draw.line(surface, color, (r.centerx, r.y - 1), (r.centerx, r.centery - 1), 2)

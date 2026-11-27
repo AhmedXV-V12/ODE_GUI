@@ -2,7 +2,7 @@
 
 A light, complete graphical shell built on ODE 2.0 (`ODE.py`). Status:
 **0.2.0 (2026-11-27): milestones 1-8 done (the start-on-boot entry is
-IFelxmOS's ode-gui.service, running `ode-gui session`), 9 waits for the
+a system service running `ode-gui session`), 9 waits for the
 owner's go-ahead.**
 
 ## Decisions so far
@@ -10,7 +10,7 @@ owner's go-ahead.**
 - Name: ODE_GUI. Separate public repository on GitHub, AGPL-3.0, takes
   `ODE.py` from the ODE repo (same model as ODE installer).
 - Targets: Windows (to review and test) and Linux: the screen of
-  IFelxmOS 1.0 (IFelxOS2.5 without IFelxUi). The IFelxOS1.1 project is a
+  a light IFelxOS-based system. The IFelxOS1.1 project is a
   separate project and is not touched by this roadmap.
 - 2026-11-27, the owner: no app drawer like Android; the apps are on the
   desktop, and deleting one there removes it from the system for real.

@@ -8,7 +8,7 @@ recents overview. It is built on [ODE](https://github.com/AhmedXV-V12/ODE)
 2.0 (one Python file on top of pygame) and uses the IFelx look.
 
 It runs on Windows (to review and test it) and on Linux, where it is the
-whole screen of the IFelxmOS system (`ode-gui session`).
+whole screen of a light system (`ode-gui session`).
 
 ![Home screen](docs/screenshots/home-dark.png)
 
@@ -25,7 +25,7 @@ whole screen of the IFelxmOS system (`ode-gui session`).
 | Settings | Wi-Fi (through iwd: scan, join with a password, leave), wallpaper (the IFelxOS wallpapers or any picture), theme (dark, light or your own JSON file), text size, apps full screen, usage widget, 24-hour clock, About. Saved to a JSON file |
 
 The desktop shows only apps that exist in the system, plus Settings. The
-pictures below were taken with the apps of the IFelxmOS 1.0 system tree
+pictures below were taken with the apps of a test system tree
 (Chromium and Settings).
 
 | | |
@@ -59,7 +59,7 @@ in Settings; `--window` is only there to review and test it.
 ### As the system's screen
 
 ```sh
-ode-gui.bin session        # run by the system as root (IFelxmOS: ode-gui.service)
+ode-gui.bin session        # run by the system as root (e.g. from a systemd service)
 ```
 
 starts the X server on its own console (`ODE_GUI_VT`, default 2) with a
@@ -137,7 +137,7 @@ installed it:
 - **apps of the system image** (the image has no package manager): a
   record `/dex/db/<name>/manifest.json` with `"kind": "system"` and the
   `files` that belong to the app (folders are removed whole), e.g.
-  IFelxmOS's Chromium.
+  a browser that came with the image.
 
 Every path is checked before anything is deleted: absolute, plain, never
 a system folder itself (`/`, `/usr/lib`, `/etc`, `/dex/apps`, ...).

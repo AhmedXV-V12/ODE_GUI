@@ -2,7 +2,7 @@
 
 ## 0.2.0 - 2026-11-27
 
-The shell becomes the screen of a system (IFelxmOS 1.0).
+The shell becomes the whole screen of a light Linux system.
 
 Changed
 - No app drawer: every installed app is on the desktop (the home screen),

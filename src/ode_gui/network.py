@@ -1,7 +1,7 @@
 """Wi-Fi through iwd (iwctl), and what the network looks like.
 
 iwd does the radio (scan, WPA2/WPA3); the system's own DHCP client gives
-the address once a network is joined (IFelxmOS: ifelx-netd, which this
+the address once a network is joined (e.g. ifelx-netd, which this
 module wakes with SIGUSR1 after a connect). Every command is an argument
 list, never a shell line, so a network name or password cannot run
 anything.

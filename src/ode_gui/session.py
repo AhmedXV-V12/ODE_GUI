@@ -1,4 +1,4 @@
-"""`ode-gui session`: the shell as the system's screen (IFelxmOS).
+"""`ode-gui session`: the shell as the system's screen.
 
 Run as root by the system (ode-gui.service). It starts the X server on its
 own console with a new access cookie (only root and the person's own

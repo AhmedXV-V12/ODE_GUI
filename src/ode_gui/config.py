@@ -30,9 +30,10 @@ DEFAULTS = {
     "wallpaper": "background.png",
     "pinned": ["settings"],     # apps in the dock (ids)
     "folders": [],              # [{"name": "Internet", "apps": ["desktop:chromium"]}]
-    # Commands for the power menu. None = the platform default
-    # (systemctl on Linux; on Windows the shell only closes itself).
-    "power": {"poweroff": None, "reboot": None},
+    # Commands for the power sheet. None = the platform default:
+    # systemctl poweroff / reboot / suspend on Linux; "logout" ends the
+    # shell. On Windows the shell never touches the machine.
+    "power": {"poweroff": None, "reboot": None, "suspend": None, "logout": None},
 }
 
 

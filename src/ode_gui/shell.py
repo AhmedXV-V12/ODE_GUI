@@ -22,6 +22,7 @@ from .drawer import DrawerLayer
 from .home import FolderLayer, Home
 from .notifications import NotificationCenter, post
 from .panel import PanelLayer
+from .power import PowerLayer
 from .settings import apply_display, apply_theme
 from .sysinfo import SysInfo
 from .windows import RecentsLayer, TaskManager
@@ -30,7 +31,7 @@ from .windows import RecentsLayer, TaskManager
 def default_power_command(action):
     """The command for "poweroff" / "reboot", or None where the shell
     should not touch the machine (Windows is only used for review)."""
-    if sys.platform.startswith("win"):
+    if sys.platform.startswith("win") or action == "logout":
         return None
     return ["systemctl", action]
 
@@ -55,6 +56,7 @@ class Shell(scene):
         self.panel = PanelLayer(self)
         self.recents = RecentsLayer(self)
         self.folder = FolderLayer(self)
+        self.power_sheet = PowerLayer(self)
         self.rect = pygame.Rect(0, 0, 1280, 720)
         self.usage = None
         self.battery = None
@@ -89,7 +91,7 @@ class Shell(scene):
 
     def layers(self):
         """Top first."""
-        return [self.folder, self.panel, self.drawer, self.recents]
+        return [self.power_sheet, self.folder, self.panel, self.drawer, self.recents]
 
     def top_layer(self):
         for l in self.layers():
@@ -221,24 +223,28 @@ class Shell(scene):
                 w.maximise()
 
     def power(self, action):
-        """Run the power action the user confirmed."""
+        """Run a power action: "poweroff", "reboot", "suspend" or "logout"
+        (the questions are asked before this, in power.ask)."""
         self.power_requests.append(action)
         cmd = (self.cfg.get("power") or {}).get(action) or default_power_command(action)
         if cmd:
             try:
                 self.power_runner(cmd if isinstance(cmd, list) else cmd.split())
             except OSError as e:
-                toast("Could not %s: %s" % ("power off" if action == "poweroff" else "restart", e), "danger")
+                toast("Could not run %s: %s" % (action, e), "danger")
             return cmd
-        # review mode (Windows): leave the machine alone
-        if action == "poweroff":
+        if action in ("logout", "poweroff"):
+            # Log out ends the shell, and with it the session. On Windows
+            # (review only) Power off does the same and leaves the machine alone.
             self.tasks.close_all()
             if self.app is not None:
                 self.app.quit()
-        else:
+        elif action == "reboot":
             self.tasks.close_all()
             self.close_layers()
             toast("Shell restarted (the computer is only restarted on Linux)")
+        else:
+            toast("Sleep is only done on Linux")
         return None
 
     # -- keys --------------------------------------------------------------------
@@ -337,6 +343,7 @@ class Shell(scene):
         self.home.draw_status(surface)
         self.home.draw_nav(surface)
         self.panel.draw(surface)
+        self.power_sheet.draw(surface)
 
 
 class ShellApp(app):

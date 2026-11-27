@@ -412,27 +412,76 @@ def test_panel_quick_settings(rig):
     assert not sh.panel.is_open and sh.tasks.find("settings") is not None
 
 
-@pytest.mark.parametrize("action,label", [("poweroff", "Power off"), ("reboot", "Restart")])
-def test_power_menu_asks_first(rig_factory, action, label):
-    r = rig_factory({"power": {"poweroff": ["fake-poweroff"], "reboot": ["fake-reboot"]}})
+POWER = {"power": {"poweroff": ["fake-poweroff"], "reboot": ["fake-reboot"], "suspend": ["fake-suspend"]}}
+
+
+def test_quick_settings_have_no_full_screen_tile(rig):
+    keys = [tl[0] for tl, _r in rig.shell.panel.tile_rects()]
+    assert keys == ["settings", "theme", "usage"]
+
+
+def test_power_button_opens_the_power_sheet(rig_factory):
+    r = rig_factory(POWER)
     sh = r.shell
-    ov = M.ODE().overlays
     r.settle([key(pygame.K_F4)])
     _gear, power = sh.panel.header_buttons()
     r.settle(click(power.center))
-    pop = ov.popup
-    assert pop is not None
-    row = [rr for i, it, rr in pop._rows() if it and it[0] == label][0]
-    r.settle(click(row.center))
-    assert ov.modals and r.power_calls == []            # a dialog, and nothing ran
+    assert sh.power_sheet.is_open and not sh.panel.is_open
+    assert [k for k, _r in sh.power_sheet.button_rects()] == ["poweroff", "reboot", "suspend", "logout"]
+    r.settle(click(sh.power_sheet.cancel_rect().center))
+    assert not sh.power_sheet.is_open and r.power_calls == []
+
+
+@pytest.mark.parametrize("action,label", [("poweroff", "Power off"), ("reboot", "Restart")])
+def test_power_off_and_restart_ask_first(rig_factory, action, label):
+    r = rig_factory(POWER)
+    sh = r.shell
+    ov = M.ODE().overlays
+    sh.power_sheet.open()
+    r.settle()
+    r.settle(click(dict(sh.power_sheet.button_rects())[action].center))
+    assert ov.modals and r.power_calls == []            # a question, and nothing ran
     cancel = [b for b in ov.modals[-1].buttons if b.text == "Cancel"][0]
     r.settle(click(cancel.rect.center))
     assert not ov.modals and r.power_calls == []
-    sh.panel.ask_power(action)
+    sh.power_sheet.open()
     r.settle()
+    r.settle(click(dict(sh.power_sheet.button_rects())[action].center))
     yes = [b for b in ov.modals[-1].buttons if b.text == label][0]
     r.settle(click(yes.rect.center))
     assert r.power_calls == [["fake-" + action]]
+
+
+def test_sleep_runs_at_once(rig_factory):
+    r = rig_factory(POWER)
+    sh = r.shell
+    sh.power_sheet.open()
+    r.settle()
+    r.settle(click(dict(sh.power_sheet.button_rects())["suspend"].center))
+    assert not M.ODE().overlays.modals and r.power_calls == [["fake-suspend"]]
+
+
+def test_log_out_asks_then_ends_the_shell(rig):
+    sh = rig.shell
+    ov = M.ODE().overlays
+    sh.open_app_id("alpha")
+    sh.power_sheet.open()
+    rig.settle()
+    rig.settle(click(dict(sh.power_sheet.button_rects())["logout"].center))
+    assert ov.modals and rig.app.running
+    yes = [b for b in ov.modals[-1].buttons if b.text == "Log out"][0]
+    rig.settle(click(yes.rect.center))
+    assert rig.power_calls == [] and not rig.app.running and sh.tasks.tasks == []
+
+
+def test_power_sheet_closes_by_escape_and_outside_click(rig):
+    sh = rig.shell
+    sh.power_sheet.open()
+    rig.settle([key(pygame.K_ESCAPE)])
+    assert not sh.power_sheet.is_open
+    sh.power_sheet.open()
+    rig.settle(click((10, 60)))
+    assert not sh.power_sheet.is_open
 
 
 def test_power_in_review_mode_leaves_the_machine_alone(rig, monkeypatch):

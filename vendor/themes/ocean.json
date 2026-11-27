@@ -1,0 +1,64 @@
+{
+  "extends": "dark",
+  "name": "ocean",
+  "bg": [
+    8,
+    18,
+    32
+  ],
+  "surface": [
+    18,
+    34,
+    56
+  ],
+  "surface_hover": [
+    28,
+    50,
+    80
+  ],
+  "surface_pressed": [
+    36,
+    62,
+    98
+  ],
+  "surface_alt": [
+    24,
+    44,
+    70
+  ],
+  "border": [
+    70,
+    110,
+    150
+  ],
+  "border_focus": [
+    120,
+    200,
+    255
+  ],
+  "accent": [
+    64,
+    170,
+    255
+  ],
+  "accent_hover": [
+    110,
+    195,
+    255
+  ],
+  "accent_text": [
+    0,
+    18,
+    36
+  ],
+  "selection": [
+    40,
+    90,
+    140
+  ],
+  "text_muted": [
+    160,
+    190,
+    215
+  ]
+}

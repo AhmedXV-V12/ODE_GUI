@@ -1,0 +1,22 @@
+{
+  "extends": "light",
+  "name": "ifelx-light",
+  "bg": [242, 243, 246],
+  "surface": [255, 255, 255],
+  "surface_hover": [234, 236, 242],
+  "surface_pressed": [220, 224, 234],
+  "surface_alt": [230, 232, 238],
+  "border": [204, 206, 214],
+  "border_focus": [21, 90, 182],
+  "text": [17, 17, 17],
+  "text_muted": [92, 94, 102],
+  "text_disabled": [170, 172, 178],
+  "accent": [21, 90, 182],
+  "accent_hover": [42, 112, 206],
+  "accent_text": [255, 255, 255],
+  "selection": [196, 216, 244],
+  "info": [21, 90, 182],
+  "dim": [0, 0, 0, 110],
+  "radius": 16,
+  "small_radius": 10
+}

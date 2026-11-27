@@ -27,6 +27,6 @@ Added
 - Settings: wallpaper, theme (IFelx dark, IFelx light, a JSON file),
   text size, window or fullscreen, apps full screen, usage widget,
   24-hour clock, About; saved to `settings.json`.
-- Tests (44, no screen needed) on Windows and Linux; screenshots tool;
+- Tests (47, no screen needed) on Windows and Linux; screenshots tool;
   Nuitka single-file Linux build (`tools/build-elf.sh`).
 - ODE v2.0.0 in `vendor/`, unchanged.

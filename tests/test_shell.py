@@ -554,3 +554,48 @@ def test_resize_keeps_maximised_windows_fitting(rig):
     rig.settle()
     assert t.window.rect == sh.work_area() and sh.work_area().w == 1000
     time.sleep(0)
+
+
+# ---------------------------------------------------------------- nav bar over layers
+def _nav(sh, name):
+    return dict(sh.home.nav_buttons())[name].center
+
+
+def test_nav_bar_works_over_the_drawer(rig):
+    sh = rig.shell
+    rig.settle([key(pygame.K_F2)])
+    rig.settle(click(_nav(sh, "back")))
+    assert not sh.drawer.is_open
+    rig.settle([key(pygame.K_F2)])
+    rig.settle(click(_nav(sh, "home")))
+    assert not sh.drawer.is_open
+    sh.open_app_id("alpha")
+    rig.settle([key(pygame.K_F2)])
+    rig.settle(click(_nav(sh, "recents")))
+    assert sh.recents.is_open and not sh.drawer.is_open
+
+
+def test_nav_bar_works_over_recents_and_folders(rig_factory):
+    r = rig_factory(FOLDER)
+    sh = r.shell
+    t = sh.open_app_id("alpha")
+    r.settle([key(pygame.K_F3)])
+    r.settle(click(_nav(sh, "recents")))
+    assert not sh.recents.is_open
+    r.settle([key(pygame.K_F3)])
+    r.settle(click(_nav(sh, "back")))
+    assert not sh.recents.is_open and t.window in M.ODE().overlays.windows
+    r.settle([key(pygame.K_F3)])
+    r.settle(click(_nav(sh, "home")))
+    assert not sh.recents.is_open and t.window.minimised
+    r.settle(click(sh.home.folder_icon_rect(0).center))
+    assert sh.folder.is_open
+    r.settle(click(_nav(sh, "back")))
+    assert not sh.folder.is_open
+
+
+def test_nav_bar_does_not_open_apps_under_it(rig):
+    sh = rig.shell
+    rig.settle([key(pygame.K_F2)])
+    rig.settle(click(_nav(sh, "home")))
+    assert sh.tasks.tasks == []

@@ -1,0 +1,362 @@
+"""Drawing helpers shared by the screens: text, rounded boxes, app icons,
+the IFelx logo, the wallpaper, a drag tracker and a scrolling app grid."""
+import os
+import zlib
+
+import pygame
+
+from ODE import ODE, anim, icons, mix, shapes
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.join(HERE, "assets")
+LOGO = os.path.join(ASSETS, "logo.png")
+
+# tile colours for apps that do not name one (IFelx blue first)
+PALETTE = [(21, 90, 182), (14, 116, 144), (79, 70, 229), (176, 64, 56),
+           (196, 120, 32), (36, 132, 84), (122, 64, 168), (72, 76, 88)]
+
+
+def short_path(p):
+    """A path with the home folder written as ~ (shorter, and keeps the
+    user name out of screenshots)."""
+    try:
+        full = os.path.realpath(p)
+        home = os.path.realpath(os.path.expanduser("~"))
+    except OSError:
+        return p
+    if os.path.normcase(full).startswith(os.path.normcase(home) + os.sep):
+        return "~" + full[len(home):]
+    return full
+
+
+def th():
+    return ODE().theme
+
+
+def k():
+    """Size factor that follows the font size setting (22 = 1.0)."""
+    return th()["font_size"] / 22.0
+
+
+def px(v):
+    return int(round(v * k()))
+
+
+def text(surface, s, size, color, pos, anchor="topleft", bold=False):
+    surf = ODE().render_text(s, max(8, int(size)), color, bold=bold)
+    r = surf.get_rect(**{anchor: pos})
+    surface.blit(surf, r)
+    return r
+
+
+def text_w(s, size, bold=False):
+    return ODE().text_size(s, max(8, int(size)), bold)[0]
+
+
+def ellipsize(s, size, width, bold=False):
+    if text_w(s, size, bold) <= width:
+        return s
+    while s and text_w(s + "…", size, bold) > width:
+        s = s[:-1]
+    return s + "…"
+
+
+def box(surface, color, rect, radius=0, alpha=255):
+    """A filled rounded box, optionally see-through."""
+    rect = pygame.Rect(rect)
+    if alpha >= 255:
+        pygame.draw.rect(surface, color[:3], rect, border_radius=radius)
+        return
+    if rect.w <= 0 or rect.h <= 0:
+        return
+    s = pygame.Surface(rect.size, pygame.SRCALPHA)
+    pygame.draw.rect(s, (*color[:3], max(0, int(alpha))), s.get_rect(), border_radius=radius)
+    surface.blit(s, rect.topleft)
+
+
+def dim(surface, amount):
+    """Darken the whole surface; amount 0..1."""
+    if amount <= 0:
+        return
+    c = th()["dim"]
+    a = c[3] if len(c) == 4 else 150
+    s = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
+    s.fill((*c[:3], int(a * min(1.0, amount))))
+    surface.blit(s, (0, 0))
+
+
+def shadow(surface, rect, radius, size=14):
+    shapes().shadow(surface, pygame.Rect(rect), radius, size=size)
+
+
+def on_color(bg):
+    """Black or white text, whichever reads better on bg."""
+    lum = 0.299 * bg[0] + 0.587 * bg[1] + 0.114 * bg[2]
+    return (17, 17, 17) if lum > 160 else (255, 255, 255)
+
+
+# ---------------------------------------------------------------- images
+_cache = {}
+
+
+def image(path, size, color=None):
+    """A PNG scaled to size (w, h), tinted when color is given; cached."""
+    key = (path, tuple(size), color)
+    if key in _cache:
+        return _cache[key]
+    try:
+        img = pygame.image.load(path)
+        img = img.convert_alpha() if pygame.display.get_surface() else img
+    except (pygame.error, FileNotFoundError, OSError):
+        _cache[key] = None
+        return None
+    img = pygame.transform.smoothscale(img, (max(1, size[0]), max(1, size[1])))
+    if color is not None:
+        img = img.copy()
+        img.fill((*color[:3], 255), special_flags=pygame.BLEND_RGBA_MULT)
+    _cache[key] = img
+    return img
+
+
+def logo(size, color=None):
+    return image(LOGO, (size, size), color if color is not None else th()["text"])
+
+
+def app_color(app):
+    if app.color:
+        return app.color
+    return PALETTE[zlib.crc32(app.name.encode("utf-8")) % len(PALETTE)]
+
+
+def draw_app_icon(surface, app, rect, hover=0.0):
+    """The rounded tile of an app: its colour, then a PNG, an ODE icon or
+    the first letter of its name."""
+    rect = pygame.Rect(rect)
+    col = app_color(app)
+    if hover:
+        col = mix(col, (255, 255, 255), 0.12 * hover)
+    rad = int(rect.w * 0.3)
+    pygame.draw.rect(surface, col, rect, border_radius=rad)
+    fg = on_color(col)
+    ic = app.icon
+    if ic and ic in icons.NAMES:
+        inner = rect.inflate(-int(rect.w * 0.44), -int(rect.h * 0.44))
+        icons.draw(surface, ic, inner, fg, width=max(2, rect.w // 26))
+        return
+    if ic and os.path.isfile(str(ic)):
+        img = image(ic, (int(rect.w * 0.7), int(rect.h * 0.7)))
+        if img is not None:
+            surface.blit(img, img.get_rect(center=rect.center))
+            return
+    letter = (app.name.strip()[:1] or "?").upper()
+    text(surface, letter, rect.h * 0.46, fg, rect.center, "center", bold=True)
+
+
+# ---------------------------------------------------------------- wallpaper
+_wall = {}
+
+
+def wallpaper(size):
+    """The home background: the theme colour with a soft IFelx-blue glow."""
+    t = th()
+    key = (tuple(size), t["bg"], t["accent"])
+    if key in _wall:
+        return _wall[key]
+    w, h = size
+    bg, acc = t["bg"], t["accent"]
+    light = sum(bg) > 380
+    surf = pygame.Surface((w, h))
+    surf.fill(bg)
+    # vertical gradient: a little accent at the top
+    top = mix(bg, acc, 0.10 if light else 0.22)
+    steps = max(1, h // 4)
+    for i in range(steps):
+        y = i * 4
+        f = min(1.0, y / max(1, h * 0.75))
+        pygame.draw.rect(surf, mix(top, bg, f), (0, y, w, 4))
+    # a large soft circle of light in the upper right
+    glow = pygame.Surface((w, h), pygame.SRCALPHA)
+    r0 = int(max(w, h) * 0.55)
+    cx, cy = int(w * 0.82), int(h * 0.12)
+    for i in range(24, 0, -1):
+        rr = int(r0 * i / 24)
+        a = int((18 if light else 26) * (1 - i / 24.0) + 2)
+        pygame.draw.circle(glow, (*acc, a), (cx, cy), rr)
+    surf.blit(glow, (0, 0))
+    _wall.clear()
+    _wall[key] = surf
+    return surf
+
+
+# ---------------------------------------------------------------- layers
+class Layer:
+    """A screen part that slides over the home screen (drawer, panel,
+    recents, folder). k goes 0 (hidden) .. 1 (open); its target says the
+    state at once, the value is what is drawn."""
+
+    DURATION = 0.24
+
+    def __init__(self, shell):
+        self.shell = shell
+        self.k = anim(0.0, duration=self.DURATION)
+        self.rect = pygame.Rect(0, 0, 0, 0)
+
+    @property
+    def is_open(self):
+        return self.k.target > 0
+
+    @property
+    def shown(self):
+        return self.is_open or self.k.value > 0.002
+
+    def open(self):
+        self.k.to(1)
+        self.shell.layers_changed()
+
+    def close(self):
+        if self.k.target != 0:
+            self.k.to(0)
+            self.shell.layers_changed()
+
+    def layout(self, rect):
+        self.rect = pygame.Rect(rect)
+
+    def handle_event(self, event):
+        return True
+
+    def update(self, dt):
+        pass
+
+    def draw(self, surface):
+        pass
+
+
+# ---------------------------------------------------------------- input
+class Drag:
+    """Remembers where a press started, and whether it became a drag."""
+
+    THRESHOLD = 10
+
+    def __init__(self):
+        self.start = None
+        self.pos = None
+        self.moved = False
+        self.data = None
+
+    @property
+    def active(self):
+        return self.start is not None
+
+    def begin(self, pos, data=None):
+        self.start = self.pos = tuple(pos)
+        self.moved = False
+        self.data = data
+
+    def move(self, pos):
+        if self.start is None:
+            return
+        self.pos = tuple(pos)
+        if abs(self.dx) > self.THRESHOLD or abs(self.dy) > self.THRESHOLD:
+            self.moved = True
+
+    def end(self):
+        self.start = None
+
+    @property
+    def dx(self):
+        return (self.pos[0] - self.start[0]) if self.start else 0
+
+    @property
+    def dy(self):
+        return (self.pos[1] - self.start[1]) if self.start else 0
+
+
+class AppGrid:
+    """A scrolling grid of app tiles (drawer, folders). Not an ODE widget:
+    the screens that own it pass it events and positions."""
+
+    def __init__(self, max_cols=8):
+        self.apps = []
+        self.rect = pygame.Rect(0, 0, 0, 0)
+        self.max_cols = max_cols
+        self.scroll = 0.0
+        self._smooth = anim(0.0, duration=0.18)
+        self.hover = -1
+        self.pressed = -1
+
+    def set_apps(self, apps):
+        self.apps = list(apps)
+        self.scroll_to(0, smooth=False)
+        self.hover = self.pressed = -1
+
+    # -- geometry ----------------------------------------------------------
+    def metrics(self):
+        icon = px(60)
+        tile_w = max(px(104), icon + px(24))
+        tile_h = icon + px(46)
+        cols = max(1, min(self.max_cols, self.rect.w // max(1, tile_w)))
+        return icon, tile_w, tile_h, cols
+
+    def content_h(self):
+        _icon, _tw, th_, cols = self.metrics()
+        rows = (len(self.apps) + cols - 1) // cols
+        return rows * th_
+
+    def max_scroll(self):
+        return max(0, self.content_h() - self.rect.h)
+
+    def scroll_to(self, y, smooth=True):
+        self.scroll = max(0.0, min(float(self.max_scroll()), float(y)))
+        if smooth:
+            self._smooth.to(self.scroll)
+        else:
+            self._smooth.set(self.scroll)
+
+    def tile_rect(self, i, shown=False):
+        icon, tw, th_, cols = self.metrics()
+        x0 = self.rect.x + (self.rect.w - cols * tw) // 2
+        off = self._smooth.value if shown else self.scroll
+        return pygame.Rect(x0 + (i % cols) * tw, self.rect.y + (i // cols) * th_ - int(off), tw, th_)
+
+    def icon_rect(self, i, shown=False):
+        icon = self.metrics()[0]
+        t = self.tile_rect(i, shown)
+        return pygame.Rect(t.centerx - icon // 2, t.y + px(8), icon, icon)
+
+    def index_at(self, pos):
+        if not self.rect.collidepoint(pos):
+            return -1
+        for i in range(len(self.apps)):
+            if self.tile_rect(i).collidepoint(pos):
+                return i
+        return -1
+
+    # -- drawing -----------------------------------------------------------
+    def draw(self, surface, dy=0, empty_text="No apps"):
+        t = th()
+        clip = self.rect.move(0, dy)
+        old = surface.get_clip()
+        surface.set_clip(clip.clip(old) if old else clip)
+        if not self.apps:
+            text(surface, empty_text, t["font_size"], t["text_muted"], (clip.centerx, clip.y + px(40)), "midtop")
+        fs = t["small_font_size"]
+        for i, app in enumerate(self.apps):
+            tr = self.tile_rect(i, shown=True).move(0, dy)
+            if tr.bottom < clip.y or tr.y > clip.bottom:
+                continue
+            ir = self.icon_rect(i, shown=True).move(0, dy)
+            if i == self.hover:
+                box(surface, t["text"], tr.inflate(-px(6), -px(2)), px(18), alpha=18)
+            if i == self.pressed:
+                ir = ir.inflate(-4, -4)
+            draw_app_icon(surface, app, ir)
+            name = ellipsize(app.name, fs, tr.w - px(10))
+            text(surface, name, fs, t["text"], (tr.centerx, ir.bottom + px(8)), "midtop")
+        surface.set_clip(old)
+        # scroll bar
+        total = self.content_h()
+        if total > self.rect.h > 0:
+            vh = self.rect.h
+            h = max(30, vh * vh // total)
+            y = self.rect.y + dy + int((vh - h) * self._smooth.value / max(1, total - vh))
+            box(surface, t["text"], (self.rect.right - 5, y, 4, h), 2, alpha=70)

@@ -1,0 +1,121 @@
+{
+  "name": "light",
+  "bg": [
+    244,
+    244,
+    246
+  ],
+  "surface": [
+    255,
+    255,
+    255
+  ],
+  "surface_hover": [
+    234,
+    234,
+    239
+  ],
+  "surface_pressed": [
+    218,
+    218,
+    226
+  ],
+  "surface_alt": [
+    226,
+    226,
+    232
+  ],
+  "border": [
+    176,
+    176,
+    184
+  ],
+  "border_focus": [
+    0,
+    0,
+    0
+  ],
+  "text": [
+    20,
+    20,
+    22
+  ],
+  "text_muted": [
+    90,
+    90,
+    96
+  ],
+  "text_disabled": [
+    170,
+    170,
+    175
+  ],
+  "accent": [
+    0,
+    0,
+    0
+  ],
+  "accent_hover": [
+    55,
+    55,
+    60
+  ],
+  "accent_text": [
+    255,
+    255,
+    255
+  ],
+  "selection": [
+    200,
+    210,
+    232
+  ],
+  "success": [
+    0,
+    190,
+    110
+  ],
+  "warning": [
+    255,
+    165,
+    0
+  ],
+  "danger": [
+    225,
+    60,
+    60
+  ],
+  "info": [
+    90,
+    160,
+    255
+  ],
+  "shadow": [
+    120,
+    120,
+    130
+  ],
+  "dim": [
+    0,
+    0,
+    0,
+    110
+  ],
+  "tooltip_bg": [
+    30,
+    30,
+    30
+  ],
+  "tooltip_text": [
+    255,
+    255,
+    255
+  ],
+  "radius": 10,
+  "small_radius": 6,
+  "font_size": 22,
+  "small_font_size": 18,
+  "padding": 12,
+  "spacing": 10,
+  "anim_speed": 0.14
+}

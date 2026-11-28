@@ -10,9 +10,12 @@ the same id replaces an earlier one):
        - freedesktop .desktop files (/usr/share/applications, ...)
        - xv4 packages. xv4 3.x keeps one /dex/db/<name>/manifest.json per
          package (IFelxOS2.5); xv4 2.x keeps /var/lib/xv4/packages/<name>/
-         manifest. A package counts as an app when it carries a .desktop
-         file, or when its program is an AppImage or uses a display
-         library (command-line tools stay out), the same rule IFelxUi uses.
+         manifest. Every package is an app on the desktop: with its own
+         .desktop file when it has one; else its program, with its icon
+         or a letter tile. A program that is not graphical (no AppImage,
+         no display library) is a command-line tool and opens in the
+         Terminal. A package that replaces a system file (the shell
+         itself, "system_file" in its record) is not shown.
      system_apps is a plain function on purpose, so it can be swapped:
          AppRegistry.system_reader = my_reader
 
@@ -43,7 +46,8 @@ class AppEntry:
     (see packages.py), or None when it cannot be removed from the shell."""
 
     def __init__(self, id, name, command=None, builtin=None, icon=None, color=None,
-                 source="json", keywords=(), comment="", desktop_file=None, package=None):
+                 source="json", keywords=(), comment="", desktop_file=None, package=None,
+                 terminal=False):
         self.id = str(id)
         self.name = str(name)
         self.command = command
@@ -55,6 +59,7 @@ class AppEntry:
         self.comment = comment or ""
         self.desktop_file = desktop_file
         self.package = package
+        self.terminal = bool(terminal)      # a command-line program: it runs inside the Terminal
 
     def __repr__(self):
         return "AppEntry(%r, %r)" % (self.id, self.name)
@@ -217,15 +222,12 @@ def parse_desktop_file(path, root="/", app_id=None):
         return None
     if not argv:
         return None
-    if d.get("Terminal", "").lower() == "true":
-        term = _which("x-terminal-emulator", root) or _which("xterm", root)
-        if term:
-            argv = [term, "-e"] + argv
     keywords = [k for k in d.get("Keywords", "").split(";") if k]
     app_id = app_id or ("desktop:" + os.path.basename(path)[:-len(".desktop")])
     return AppEntry(app_id, name, command=argv, icon=find_icon(d.get("Icon", ""), root), source="system",
                     keywords=keywords, comment=d.get("Comment", ""),
-                    desktop_file=_system_path(root, path))
+                    desktop_file=_system_path(root, path),
+                    terminal=d.get("Terminal", "").lower() == "true")
 
 
 def find_icon(name, root="/"):
@@ -315,8 +317,8 @@ def xv4_apps(root="/"):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if not isinstance(m, dict) or m.get("kind") == "system":
-            continue            # a system record: system_apps() pairs it with its .desktop file
+        if not isinstance(m, dict) or m.get("kind") == "system" or m.get("system_file"):
+            continue            # a system record (paired with its .desktop file), or the shell itself
         name, exe, folder = m.get("name"), m.get("exec_path"), m.get("install_path")
         if not name or not exe:
             continue
@@ -337,10 +339,11 @@ def xv4_apps(root="/"):
                 e.icon = _find_file(_in_root(root, folder), ".png")
             out.append(e)
             continue
-        if not is_gui_program(_in_root(root, exe)):
+        if not os.path.lexists(_in_root(root, exe)):
             continue
         icon = find_icon(name, root) or (_find_file(_in_root(root, folder), ".png") if folder else None)
-        out.append(AppEntry(app_id, name, command=[exe], icon=icon, source="xv4", package=package))
+        out.append(AppEntry(app_id, name, command=[exe], icon=icon, source="xv4", package=package,
+                            terminal=not is_gui_program(_in_root(root, exe))))
     # xv4 2.x: a text manifest, and the files it put in INSTALL_DIR
     for mpath in sorted(glob.glob(os.path.join(_in_root(root, "/var/lib/xv4/packages"), "*", "manifest"))):
         try:
@@ -362,12 +365,12 @@ def xv4_apps(root="/"):
         inst = info.get("INSTALL_DIR", "/usr/local/bin").rstrip("/")
         package = {"kind": "xv4-2", "name": name, "manifest": _system_path(root, mpath),
                    "files": [inst + "/" + fn for fn in files if "/" not in fn]}
-        for fn in files:
-            exe = inst + "/" + fn
-            if is_gui_program(_in_root(root, exe)):
-                out.append(AppEntry("xv4:" + name, name, command=[exe], icon=find_icon(name, root),
-                                    source="xv4", package=package))
-                break
+        exes = [inst + "/" + fn for fn in files if "/" not in fn and os.path.lexists(_in_root(root, inst + "/" + fn))]
+        gui = [x for x in exes if is_gui_program(_in_root(root, x))]
+        if gui or exes:
+            exe = (gui or exes)[0]
+            out.append(AppEntry("xv4:" + name, name, command=[exe], icon=find_icon(name, root),
+                                source="xv4", package=package, terminal=not gui))
     return out
 
 
@@ -535,6 +538,23 @@ def _user_env(user):
     return env, groups, run
 
 
+# terminals that can run a command-line app, best first: (path, arguments before the command)
+TERMINALS = (("/dex/apps/ifelx-terminal/terminal.bin", ["--hold", "-e"]),
+             ("terminal.bin", ["--hold", "-e"]),
+             ("x-terminal-emulator", ["-e"]),
+             ("xterm", ["-hold", "-e"]))
+
+
+def find_terminal():
+    """The command that runs a program in a terminal window, or None."""
+    for path, args in TERMINALS:
+        found = path if path.startswith("/") and os.access(path, os.X_OK) else \
+            (None if path.startswith("/") else shutil.which(path))
+        if found:
+            return [found] + args
+    return None
+
+
 def launch(entry):
     """Start an external app. Returns the Popen object (raises OSError).
     When the shell runs as root (the system's screen on Linux), the app
@@ -543,6 +563,12 @@ def launch(entry):
     argv = entry.argv()
     if not argv:
         raise OSError("no command for %s" % entry.name)
+    if getattr(entry, "terminal", False):
+        term = find_terminal()
+        if term is None:
+            raise OSError("%s is a command-line program and needs a terminal: "
+                          "sudo xv4.sh install ifelx-terminal" % entry.name)
+        argv = term + argv
     kw = {}
     out = subprocess.DEVNULL
     if sys.platform.startswith("win"):

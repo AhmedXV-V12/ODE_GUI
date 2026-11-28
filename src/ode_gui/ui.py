@@ -164,6 +164,17 @@ def draw_app_icon(surface, app, rect, hover=0.0):
         icons.draw(surface, ic, inner, fg, width=max(2, rect.w // 26))
         return
     letter = (app.name.strip()[:1] or "?").upper()
+    if getattr(app, "terminal", False):
+        # a command-line tool: its letter and a ">_" mark, it opens in the Terminal
+        text(surface, letter, rect.h * 0.4, fg, (rect.centerx, rect.y + rect.h * 0.4), "center", bold=True)
+        mark = pygame.Rect(0, 0, int(rect.w * 0.34), int(rect.h * 0.16))
+        mark.midbottom = (rect.centerx, rect.bottom - int(rect.h * 0.1))
+        s = mark.h
+        pygame.draw.lines(surface, fg, False, [(mark.x, mark.y), (mark.x + s * 0.6, mark.centery),
+                                              (mark.x, mark.bottom)], max(2, rect.w // 28))
+        pygame.draw.line(surface, fg, (mark.x + s, mark.bottom - 1), (mark.right, mark.bottom - 1),
+                         max(2, rect.w // 28))
+        return
     text(surface, letter, rect.h * 0.46, fg, rect.center, "center", bold=True)
 
 

@@ -12,7 +12,7 @@ whole screen of a light system (`ode-gui session`).
 
 ![Home screen](docs/screenshots/home-dark.png)
 
-## What is in 0.2
+## What is in 0.3
 
 | Part | What it does |
 | --- | --- |
@@ -100,10 +100,14 @@ with the same `id` wins):
      `TryExec` or `OnlyShowIn` another desktop are left out;
    - xv4 packages: xv4 3.x writes `/dex/db/<package>/manifest.json`
      (`name`, `install_path`, `exec_path`), xv4 2.x writes
-     `/var/lib/xv4/packages/<package>/manifest`. A package is listed when
-     it carries a `.desktop` file, or when its program is an AppImage or
-     uses a display library; command-line tools stay out. This is the
-     same rule IFelxUi (IFelxOS2.5) uses.
+     `/var/lib/xv4/packages/<package>/manifest`. Every package is listed:
+     with its own `.desktop` file when it carries one, else its program,
+     with its icon or a tile with its first letter. A program that is
+     not an AppImage and uses no display library is a command-line tool:
+     it opens in the Terminal (`ifelx-terminal`, else
+     `x-terminal-emulator` or `xterm`), which stays open after it ends,
+     and its tile carries a `>_` mark. A package that replaces a system
+     file (`"system_file"`, the shell's own package) is not listed.
 
    This reader is one function and can be swapped:
    `AppRegistry.system_reader = my_reader`.
@@ -185,7 +189,7 @@ pip install pytest
 python -m pytest tests -q
 ```
 
-The tests (86) run without a screen (`SDL_VIDEODRIVER=dummy`) and drive
+The tests (88) run without a screen (`SDL_VIDEODRIVER=dummy`) and drive
 the shell with scripted mouse and key events through ODE's `app.frame`;
 uninstalling is tested in a throw-away system tree, and program windows
 with a stand-in for X. They pass on Windows and on Linux.

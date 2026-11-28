@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.0 - 2026-11-28
+
+Changed
+- Every xv4 package is now an app on the desktop, not only the ones with
+  a `.desktop` file or a graphical program. A package without an icon
+  gets a tile with its first letter.
+- A command-line program (not an AppImage, no display library) opens in
+  the Terminal (`ifelx-terminal`, else `x-terminal-emulator` or `xterm`),
+  which stays open after it ends so its output can be read; its tile
+  carries a `>_` mark. `.desktop` files with `Terminal=true` do the same.
+  Without any terminal it says which package to install.
+- A package that replaces a system file (the shell's own `ode-gui.bin`
+  package, `"system_file"` in its xv4 record) is not shown and cannot be
+  removed from the desktop; it is updated with `xv4.sh upgrade`.
+- Tests: 88.
+
 ## 0.2.0 - 2026-11-27
 
 The shell becomes the whole screen of a light Linux system.

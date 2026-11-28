@@ -121,18 +121,27 @@ def test_xv4_3_packages(tmp_path):
     _write(os.path.join(root, "dex/apps/game/game"), _elf(b"libX11.so.6"))
     _write(os.path.join(root, "dex/db/game/manifest.json"), json.dumps(
         {"name": "game", "install_path": "/dex/apps/game", "exec_path": "/dex/apps/game/game"}))
-    # a command-line tool stays out
+    # a command-line tool is an app too: it opens in the Terminal
     _write(os.path.join(root, "dex/apps/tool/tool"), _elf(b"libc.so.6"))
     _write(os.path.join(root, "dex/db/tool/manifest.json"), json.dumps(
         {"name": "tool", "install_path": "/dex/apps/tool", "exec_path": "/dex/apps/tool/tool"}))
+    # the shell's own package (it replaces /ode-gui.bin) is never on the desktop
+    _write(os.path.join(root, "dex/apps/ode-gui.bin/ode-gui.bin"), _elf())
+    _write(os.path.join(root, "dex/db/ode-gui.bin/manifest.json"), json.dumps(
+        {"name": "ode-gui.bin", "install_path": "/dex/apps/ode-gui.bin", "system_file": "/ode-gui.bin",
+         "exec_path": "/dex/apps/ode-gui.bin/ode-gui.bin"}))
+    _write(os.path.join(root, "dex/db/gone/manifest.json"), json.dumps(
+        {"name": "gone", "install_path": "/dex/apps/gone", "exec_path": "/dex/apps/gone/gone"}))
     _write(os.path.join(root, "dex/db/broken/manifest.json"), "{")
     apps = {a.id: a for a in xv4_apps(root)}
-    assert sorted(apps) == ["xv4:game", "xv4:painter"]
+    assert sorted(apps) == ["xv4:game", "xv4:painter", "xv4:tool"]
+    assert apps["xv4:tool"].terminal and not apps["xv4:game"].terminal and not apps["xv4:painter"].terminal
+    assert apps["xv4:tool"].icon is None                # a letter tile is drawn for it
     p = apps["xv4:painter"]
     assert p.name == "Painter" and p.argv() == ["/dex/apps/painter/painter"] and p.source == "xv4"
     assert p.icon.endswith("painter.png")
     assert apps["xv4:game"].argv() == ["/dex/apps/game/game"]
-    assert sorted(a.id for a in system_apps(root)) == ["xv4:game", "xv4:painter"]
+    assert sorted(a.id for a in system_apps(root)) == ["xv4:game", "xv4:painter", "xv4:tool"]
 
 
 def test_xv4_2_packages(tmp_path):
@@ -144,7 +153,34 @@ def test_xv4_2_packages(tmp_path):
     _write(os.path.join(root, "usr/local/bin/xv3"), _elf())
     _write(os.path.join(root, "var/lib/xv4/packages/xv3/manifest"), "PACKAGE: xv3\nINSTALL_DIR: /usr/local/bin\nFILES:\nxv3\n")
     apps = xv4_apps(root)
-    assert [(a.id, a.argv()) for a in apps] == [("xv4:joda", ["/usr/local/bin/joda"])]
+    assert [(a.id, a.argv(), a.terminal) for a in apps] == [("xv4:joda", ["/usr/local/bin/joda"], False),
+                                                           ("xv4:xv3", ["/usr/local/bin/xv3"], True)]
+
+
+def test_command_line_apps_run_in_the_terminal(tmp_path, monkeypatch):
+    from ode_gui import apps as A
+    started = []
+
+    class P:
+        def __init__(self, argv, **kw):
+            started.append(argv)
+    monkeypatch.setattr(A.subprocess, "Popen", P)
+    tool = AppEntry("xv4:tool", "tool", command=["/dex/apps/tool/tool", "-v"], terminal=True)
+    monkeypatch.setattr(A, "find_terminal", lambda: ["/dex/apps/ifelx-terminal/terminal.bin", "--hold", "-e"])
+    A.launch(tool)
+    assert started[-1] == ["/dex/apps/ifelx-terminal/terminal.bin", "--hold", "-e", "/dex/apps/tool/tool", "-v"]
+    monkeypatch.setattr(A, "find_terminal", lambda: None)
+    with pytest.raises(OSError, match="ifelx-terminal"):
+        A.launch(tool)
+    A.launch(AppEntry("g", "g", command=["/x/g"]))
+    assert started[-1] == ["/x/g"]
+
+
+def test_desktop_files_that_ask_for_a_terminal(tmp_path):
+    p = tmp_path / "top.desktop"
+    p.write_text("[Desktop Entry]\nType=Application\nName=top\nExec=top\nTerminal=true\n")
+    e = parse_desktop_file(str(p))
+    assert e.terminal and e.argv() == ["top"]
 
 
 def test_gui_program_detection(tmp_path):
